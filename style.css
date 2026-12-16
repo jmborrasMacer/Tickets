@@ -115,3 +115,38 @@ form { display: grid; gap: 14px; }
 .ocr-det pre { white-space: pre-wrap; word-break: break-word; font-size: .75rem; max-height: 220px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; color: var(--txt); }
 .sugerido { box-shadow: 0 0 0 2px #f59e0b; }
 .chip.sugerido { border-color: #f59e0b; }
+
+/* resumen y presupuesto */
+.acciones { display: inline-flex; }
+.pres { margin-top: 10px; display: grid; gap: 6px; }
+.pres-txt { font-size: .88rem; color: var(--sub); }
+.pres-txt b { color: var(--txt); }
+.rail { height: 8px; background: var(--acc-soft); border-radius: 5px; overflow: hidden; }
+.rail i { display: block; height: 100%; background: var(--acc); border-radius: 5px; transition: width .3s; }
+.rail i.aviso-80 { background: #f59e0b; }
+.rail i.superado { background: var(--danger); }
+.pres-cats { display: grid; gap: 8px; }
+.pres-cat { display: grid; grid-template-columns: 1fr 130px; gap: 8px; align-items: center; font-weight: 400; color: var(--txt); }
+.seccion { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; display: grid; gap: 10px; }
+.seccion h2 { margin: 0; font-size: 1.05rem; }
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kpi { display: grid; gap: 2px; }
+.kpi span { font-size: 1.5rem; font-weight: 800; letter-spacing: -.5px; }
+.kpi small { color: var(--sub); }
+.sube { color: var(--danger); } .baja { color: var(--acc); }
+.grafico { width: 100%; height: auto; display: block; }
+.grafico text { fill: var(--sub); font-size: 9.5px; font-family: inherit; }
+.grafico .barra-m { fill: var(--acc); opacity: .45; }
+.grafico .barra-m.sel { opacity: 1; }
+.grafico .barra-m.sobre { fill: var(--danger); }
+.grafico .lim { stroke: var(--danger); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.grafico .lim-t { fill: var(--danger); }
+.grafico .val { fill: var(--txt); font-weight: 700; }
+.grafico .eje { stroke: var(--line); stroke-width: 1; }
+.cat-fila { display: grid; gap: 4px; }
+.cat-top { display: flex; justify-content: space-between; gap: 8px; font-size: .92rem; }
+.cat-top span:last-child { color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cat-pres { font-size: .8rem; color: var(--sub); }
+.cat-pres.mal { color: var(--danger); font-weight: 700; }
+.cat-pres.med { color: #b45309; font-weight: 700; }
+.nota-grafico { font-size: .8rem; color: var(--sub); margin: 0; }

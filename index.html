@@ -16,7 +16,7 @@
 <main id="vista-lista" class="vista">
   <header class="barra">
     <h1>Tickets</h1>
-    <button id="btn-ajustes" class="icono" aria-label="Ajustes">⚙️</button>
+    <span class="acciones"><button id="btn-resumen" class="icono" aria-label="Resumen y gráficos">📊</button><button id="btn-ajustes" class="icono" aria-label="Ajustes">⚙️</button></span>
   </header>
 
   <div id="aviso-copia" class="aviso" hidden>
@@ -32,6 +32,7 @@
 
   <section class="resumen">
     <div class="total"><span id="total-importe">0,00 €</span><small id="total-n">0 tickets</small></div>
+    <div id="pres-linea" class="pres" hidden><div id="pres-txt" class="pres-txt"></div><div class="rail"><i id="pres-barra"></i></div></div>
     <div id="desglose" class="desglose"></div>
   </section>
 
@@ -108,6 +109,22 @@
   <img id="visor-img" alt="Ticket ampliado">
 </div>
 
+<!-- ===== RESUMEN ===== -->
+<section id="vista-resumen" class="vista" hidden>
+  <header class="barra">
+    <button id="resumen-cerrar" class="icono" aria-label="Volver">‹</button>
+    <h1>Resumen</h1>
+    <span></span>
+  </header>
+  <div class="mes">
+    <button id="res-ant" class="icono" aria-label="Mes anterior">‹</button>
+    <button id="res-label" class="mes-label" aria-label="Mes actual"></button>
+    <button id="res-sig" class="icono" aria-label="Mes siguiente">›</button>
+  </div>
+  <select id="res-tarjeta" aria-label="Filtrar por tarjeta" style="margin-bottom:12px"></select>
+  <div id="resumen-contenido"></div>
+</section>
+
 <!-- ===== AJUSTES ===== -->
 <section id="vista-ajustes" class="vista" hidden>
   <header class="barra">
@@ -135,6 +152,18 @@
     <h2>Exportar a Excel</h2>
     <button id="btn-csv" class="btn">📄 Descargar CSV (todos los tickets)</button>
     <p class="nota">Separado por «;» y con coma decimal, listo para abrir en Excel en español.</p>
+  </div>
+
+  <div class="bloque">
+    <h2>Presupuesto mensual</h2>
+    <label class="campo">Total al mes (€)
+      <input id="pres-total" type="text" inputmode="decimal" placeholder="Sin límite">
+    </label>
+    <div class="campo">Límite por categoría (opcional)
+      <div id="pres-cats" class="pres-cats"></div>
+    </div>
+    <p class="nota">La app te avisa al guardar un ticket si llegas al 80 % o superas un límite. Déjalo vacío para no poner límite.</p>
+    <button id="btn-guardar-pres" class="primario">Guardar presupuesto</button>
   </div>
 
   <div class="bloque">

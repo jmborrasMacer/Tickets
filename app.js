@@ -21,7 +21,8 @@ const S = {
   ocrFuente: null,
   ocrToken: 0,
   fechaTocada: false,
-  meta: {}
+  meta: {},
+  pres: { total: null, cats: {} }
 };
 
 /* ---------- utilidades ---------- */
@@ -93,6 +94,8 @@ async function cargarTodo() {
   metas.forEach((m) => { S.meta[m.k] = m.v; });
   S.cats = Array.isArray(S.meta.categorias) && S.meta.categorias.length ? S.meta.categorias : DEF_CATS.slice();
   S.cards = Array.isArray(S.meta.tarjetas) && S.meta.tarjetas.length ? S.meta.tarjetas : DEF_CARDS.slice();
+  const pr = S.meta.presupuesto || {};
+  S.pres = { total: Number.isInteger(pr.total) && pr.total > 0 ? pr.total : null, cats: pr.cats && typeof pr.cats === 'object' ? pr.cats : {} };
 }
 
 async function setMeta(k, v) {
@@ -120,6 +123,7 @@ window.addEventListener('popstate', () => {
   cerrarVisor();
   if (v === 'form') mostrar('vista-form');
   else if (v === 'ajustes') mostrar('vista-ajustes');
+  else if (v === 'resumen') mostrar('vista-resumen');
   else { mostrar('vista-lista'); renderLista(); }
 });
 
@@ -160,6 +164,7 @@ function renderLista() {
   const total = lista.reduce((s, t) => s + t.cents, 0);
   $('total-importe').textContent = fmt(total);
   $('total-n').textContent = `${lista.length} ticket${lista.length === 1 ? '' : 's'}`;
+  renderPresLinea();
 
   // desglose por categoría
   const por = new Map();
@@ -401,7 +406,9 @@ async function guardar(ev) {
   }
   await cargarTodo();
   if (S.month && !fecha.startsWith(S.month)) S.month = fecha.slice(0, 7);
-  toast(previo ? 'Ticket actualizado' : 'Ticket guardado');
+  const avisos = avisosPresupuesto(tk, previo);
+  if (avisos.length) toast((previo ? 'Ticket actualizado. ' : 'Ticket guardado. ') + avisos.join(' · '), 7000);
+  else toast(previo ? 'Ticket actualizado' : 'Ticket guardado');
   cerrarVista();
 }
 
@@ -438,7 +445,7 @@ async function construirCopia() {
     const blob = mapa.get(tk.id);
     salida.push({ ...tk, foto: blob ? await aDataURL(blob) : null });
   }
-  const data = { app: 'tickets-tarjeta', version: 1, exportado: new Date().toISOString(), ajustes: { categorias: S.cats, tarjetas: S.cards }, tickets: salida };
+  const data = { app: 'tickets-tarjeta', version: 1, exportado: new Date().toISOString(), ajustes: { categorias: S.cats, tarjetas: S.cards, presupuesto: S.pres }, tickets: salida };
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
 const nombreCopia = () => `tickets-copia-${hoy()}.json`;
@@ -505,6 +512,13 @@ async function importar(input) {
     }
     t.objectStore('meta').put({ k: 'categorias', v: cats });
     t.objectStore('meta').put({ k: 'tarjetas', v: cards });
+    const pi = aj.presupuesto;
+    if (pi && typeof pi === 'object' && !S.pres.total && !Object.keys(S.pres.cats).length) {
+      const ent = (v) => (Number.isInteger(v) && v > 0 ? v : null);
+      const cs = {};
+      Object.entries(pi.cats || {}).forEach(([k, v]) => { if (ent(v)) cs[String(k)] = v; });
+      t.objectStore('meta').put({ k: 'presupuesto', v: { total: ent(pi.total), cats: cs } });
+    }
     await done(t);
     await cargarTodo();
     pintarAjustes(); renderLista();
@@ -524,6 +538,8 @@ function csv() {
 
 /* ---------- ajustes ---------- */
 async function pintarAjustes() {
+  $('pres-total').value = S.pres.total ? centsATexto(S.pres.total) : '';
+  $('pres-cats').innerHTML = S.cats.map((c) => `<label class="pres-cat"><span>${icono(c)} ${esc(c)}</span><input type="text" inputmode="decimal" data-cat="${esc(c)}" placeholder="—" value="${S.pres.cats[c] ? centsATexto(S.pres.cats[c]) : ''}"></label>`).join('');
   $('ed-categorias').value = S.cats.join('\n');
   $('ed-tarjetas').value = S.cards.join('\n');
   const u = S.meta.ultimaCopia;
@@ -547,6 +563,180 @@ async function guardarAjustes() {
   await cargarTodo();
   pintarAjustes();
   toast('Ajustes guardados');
+}
+
+/* ---------- presupuesto ---------- */
+const sumaCents = (arr) => arr.reduce((a, t) => a + t.cents, 0);
+const gastoMes = (ym, cat) => sumaCents(S.tickets.filter((t) => t.fecha.startsWith(ym) && (cat === undefined || t.categoria === cat)));
+const estadoPres = (gastado, limite) => (gastado > limite ? 'superado' : gastado >= limite * 0.8 ? 'aviso-80' : '');
+
+function renderPresLinea() {
+  const box = $('pres-linea');
+  const total = S.pres.total;
+  if (!S.month || !total) { box.hidden = true; return; }
+  const gastado = gastoMes(S.month);
+  const pct = Math.round(gastado / total * 100);
+  const rest = total - gastado;
+  $('pres-txt').innerHTML = `Presupuesto del mes: <b>${fmt(gastado)}</b> de ${fmt(total)} (${pct} %) · ` +
+    (rest >= 0 ? `quedan <b>${fmt(rest)}</b>` : `superado en <b>${fmt(-rest)}</b>`);
+  const b = $('pres-barra');
+  b.style.width = Math.min(100, pct) + '%';
+  b.className = estadoPres(gastado, total);
+  box.hidden = false;
+}
+
+function avisosPresupuesto(tk, previo) {
+  const ym = tk.fecha.slice(0, 7);
+  const msgs = [];
+  const revisar = (nombre, limite, despues, antes) => {
+    if (!limite) return;
+    if (antes <= limite && despues > limite) msgs.push(`⚠️ Superado el presupuesto ${nombre} (${fmt(despues)} de ${fmt(limite)})`);
+    else if (antes < limite * 0.8 && despues >= limite * 0.8 && despues <= limite) msgs.push(`Llevas el ${Math.round(despues / limite * 100)} % del presupuesto ${nombre}`);
+  };
+  const mismoMes = previo && previo.fecha.startsWith(ym);
+  const dT = gastoMes(ym);
+  revisar('del mes', S.pres.total, dT, dT - tk.cents + (mismoMes ? previo.cents : 0));
+  const lc = S.pres.cats[tk.categoria];
+  if (lc) {
+    const dC = gastoMes(ym, tk.categoria);
+    revisar('de ' + tk.categoria, lc, dC, dC - tk.cents + (mismoMes && previo.categoria === tk.categoria ? previo.cents : 0));
+  }
+  return msgs;
+}
+
+async function guardarPresupuesto() {
+  const leer = (txt) => { const t = String(txt).trim(); if (!t) return null; const c = parseImporte(t); return c > 0 ? c : NaN; };
+  const total = leer($('pres-total').value);
+  if (Number.isNaN(total)) { toast('El total no es válido'); $('pres-total').focus(); return; }
+  const cats = {};
+  for (const el of document.querySelectorAll('#pres-cats input')) {
+    const c = leer(el.value);
+    if (Number.isNaN(c)) { toast('Importe no válido en ' + el.dataset.cat); el.focus(); return; }
+    if (c) cats[el.dataset.cat] = c;
+  }
+  await setMeta('presupuesto', { total, cats });
+  S.pres = { total, cats };
+  renderLista();
+  toast('Presupuesto guardado');
+}
+
+/* ---------- resumen y gráficos ---------- */
+const R = { mes: null, tarjeta: '' };
+
+function ymSumar(ym, d) {
+  let [y, m] = ym.split('-').map(Number);
+  m += d;
+  while (m < 1) { m += 12; y--; }
+  while (m > 12) { m -= 12; y++; }
+  return `${y}-${pad2(m)}`;
+}
+const mesCorto = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''); };
+const mesLargo = (ym) => { const [y, m] = ym.split('-').map(Number); return cap(new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })); };
+const corto = (c) => (c >= 100000 ? (c / 100000).toFixed(1).replace('.', ',') + 'k' : String(Math.round(c / 100)));
+
+function ventana12(sel) {
+  const act = mesActual();
+  let fin = act;
+  if (sel < ymSumar(act, -11)) fin = ymSumar(sel, 5) > act ? act : ymSumar(sel, 5);
+  const out = [];
+  for (let i = 11; i >= 0; i--) out.push(ymSumar(fin, -i));
+  return out;
+}
+
+function svgMeses(meses, datos, sel, limite) {
+  const W = 360, H = 200, pl = 6, pr = 6, pt = 24, pb = 34;
+  const max = Math.max(1, ...datos, limite || 0);
+  const bw = (W - pl - pr) / meses.length, base = H - pb;
+  const y = (v) => pt + (base - pt) * (1 - v / max);
+  let o = `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gasto por mes">`;
+  o += `<line class="eje" x1="${pl}" x2="${W - pr}" y1="${base}" y2="${base}"/>`;
+  meses.forEach((ym, i) => {
+    const v = datos[i], x = pl + i * bw;
+    const h = v > 0 ? Math.max(2, base - y(v)) : 0;
+    const cls = 'barra-m' + (ym === sel ? ' sel' : '') + (limite && v > limite ? ' sobre' : '');
+    o += `<rect class="${cls}" x="${(x + bw * 0.18).toFixed(1)}" y="${(base - h).toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${h.toFixed(1)}" rx="3"/>`;
+    if (v > 0) o += `<text class="${ym === sel ? 'val' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${(base - h - 4).toFixed(1)}" text-anchor="middle">${corto(v)}</text>`;
+    o += `<text class="${ym === sel ? 'val' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${H - 18}" text-anchor="middle">${esc(mesCorto(ym))}</text>`;
+    if (ym.endsWith('-01') || i === 0) o += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${ym.slice(0, 4)}</text>`;
+    o += `<rect data-ym="${ym}" x="${x.toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}" fill="transparent" style="cursor:pointer"/>`;
+  });
+  if (limite) {
+    const ly = y(limite).toFixed(1);
+    o += `<line class="lim" x1="${pl}" x2="${W - pr}" y1="${ly}" y2="${ly}"/>`;
+  }
+  return o + '</svg>';
+}
+
+function renderResumen() {
+  const act = mesActual();
+  if (!R.mes) R.mes = act;
+  $('res-label').textContent = mesLargo(R.mes);
+  $('res-sig').disabled = R.mes >= act;
+  $('res-sig').style.opacity = R.mes >= act ? 0.3 : 1;
+  const cards = [...new Set([...S.cards, ...S.tickets.map((t) => t.tarjeta).filter(Boolean)])];
+  const sel = $('res-tarjeta');
+  sel.innerHTML = '<option value="">Todas las tarjetas</option>' + cards.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if (!cards.includes(R.tarjeta)) R.tarjeta = '';
+  sel.value = R.tarjeta;
+
+  const tk = S.tickets.filter((t) => !R.tarjeta || t.tarjeta === R.tarjeta);
+  const delMes = tk.filter((t) => t.fecha.startsWith(R.mes));
+  const total = sumaCents(delMes);
+  const prev = sumaCents(tk.filter((t) => t.fecha.startsWith(ymSumar(R.mes, -1))));
+  const [yy, mm] = R.mes.split('-').map(Number);
+  let h = '';
+
+  // 1) cifras del mes
+  let delta = '';
+  if (prev > 0) {
+    const p = Math.round((total - prev) / prev * 100);
+    delta = `<small class="${p > 0 ? 'sube' : p < 0 ? 'baja' : ''}">${p > 0 ? '+' : ''}${p} % frente a ${esc(mesCorto(ymSumar(R.mes, -1)))} (${fmt(prev)})</small>`;
+  }
+  h += `<div class="seccion"><div class="kpis"><div class="kpi"><span>${fmt(total)}</span><small>gastado en el mes</small></div>` +
+       `<div class="kpi"><span>${delMes.length}</span><small>ticket${delMes.length === 1 ? '' : 's'}${delMes.length ? ' · media ' + fmt(Math.round(total / delMes.length)) : ''}</small></div></div>${delta}</div>`;
+
+  // 2) presupuesto del mes (siempre sobre todas las tarjetas)
+  const hayPres = !R.tarjeta && (S.pres.total || Object.keys(S.pres.cats).length);
+  if (hayPres && S.pres.total) {
+    const g = gastoMes(R.mes), lim = S.pres.total, pct = Math.round(g / lim * 100), rest = lim - g;
+    let extra = '';
+    if (R.mes === act) {
+      const dia = new Date().getDate(), dias = new Date(yy, mm, 0).getDate();
+      if (dia >= 3 && g > 0) {
+        const proy = Math.round(g / dia * dias);
+        extra = `<p class="nota-grafico">A este ritmo cerrarás el mes en <b>${fmt(proy)}</b>${proy > lim ? ' (por encima del presupuesto)' : ''}.</p>`;
+      }
+    }
+    h += `<div class="seccion"><h2>Presupuesto del mes</h2><div class="pres-txt"><b>${fmt(g)}</b> de ${fmt(lim)} (${pct} %) · ` +
+         (rest >= 0 ? `quedan <b>${fmt(rest)}</b>` : `superado en <b>${fmt(-rest)}</b>`) +
+         `</div><div class="rail"><i class="${estadoPres(g, lim)}" style="width:${Math.min(100, pct)}%"></i></div>${extra}</div>`;
+  }
+
+  // 3) gráfico de los últimos 12 meses
+  const meses = ventana12(R.mes);
+  const datos = meses.map((ym) => sumaCents(tk.filter((t) => t.fecha.startsWith(ym))));
+  h += `<div class="seccion"><h2>Gasto por mes</h2>${svgMeses(meses, datos, R.mes, !R.tarjeta ? S.pres.total : null)}` +
+       `<p class="nota-grafico">Toca una barra para ver ese mes. Importes en €.${hayPres && S.pres.total ? ` Línea discontinua: presupuesto de ${fmt(S.pres.total)}; en rojo, los meses que lo superan.` : ''}</p></div>`;
+
+  // 4) gasto por categoría
+  const por = new Map();
+  delMes.forEach((t) => por.set(t.categoria, (por.get(t.categoria) || 0) + t.cents));
+  if (hayPres) Object.keys(S.pres.cats).forEach((c) => { if (!por.has(c)) por.set(c, 0); });
+  const filas = [...por.entries()].sort((a, b) => b[1] - a[1]);
+  h += '<div class="seccion"><h2>Gasto por categoría</h2>';
+  if (!filas.length) h += '<p class="nota-grafico">No hay gastos en este mes.</p>';
+  else {
+    const max = Math.max(1, ...filas.map((f) => f[1]));
+    h += filas.map(([c, v]) => {
+      const lim = hayPres ? S.pres.cats[c] : null;
+      const est = lim ? estadoPres(v, lim) : '';
+      const pr = lim ? `<div class="cat-pres ${est === 'superado' ? 'mal' : est ? 'med' : ''}">Límite ${fmt(lim)} · ${Math.round(v / lim * 100)} %${est === 'superado' ? ' · superado' : ''}</div>` : '';
+      return `<div class="cat-fila"><div class="cat-top"><span>${icono(c)} ${esc(c || 'Sin categoría')}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div>` +
+             `<div class="rail"><i class="${est}" style="width:${v ? Math.max(3, Math.round(v / max * 100)) : 0}%"></i></div>${pr}</div>`;
+    }).join('');
+  }
+  h += '</div>';
+  $('resumen-contenido').innerHTML = h;
 }
 
 /* ---------- eventos ---------- */
@@ -591,6 +781,14 @@ function enlazar() {
   $('in-importar').onchange = (e) => importar(e.target);
   $('btn-csv').onclick = () => (S.tickets.length ? csv() : toast('No hay tickets que exportar'));
   $('btn-guardar-ajustes').onclick = guardarAjustes;
+  $('btn-guardar-pres').onclick = guardarPresupuesto;
+  $('btn-resumen').onclick = () => { R.mes = S.month || mesActual(); abrirVista('resumen', 'vista-resumen'); renderResumen(); };
+  $('resumen-cerrar').onclick = cerrarVista;
+  $('res-ant').onclick = () => { R.mes = ymSumar(R.mes, -1); renderResumen(); };
+  $('res-sig').onclick = () => { if (R.mes < mesActual()) { R.mes = ymSumar(R.mes, 1); renderResumen(); } };
+  $('res-label').onclick = () => { R.mes = mesActual(); renderResumen(); };
+  $('res-tarjeta').onchange = (e) => { R.tarjeta = e.target.value; renderResumen(); };
+  $('resumen-contenido').onclick = (e) => { const r = e.target.closest('[data-ym]'); if (r) { R.mes = r.dataset.ym; renderResumen(); } };
 
   if (navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.json', { type: 'application/json' })] })) $('btn-compartir').hidden = false;
 }
