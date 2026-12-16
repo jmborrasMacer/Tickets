@@ -18,6 +18,9 @@ const S = {
   fotoBlob: null,
   fotoCambiada: false,
   fotoUrl: null,
+  ocrFuente: null,
+  ocrToken: 0,
+  fechaTocada: false,
   meta: {}
 };
 
@@ -223,6 +226,7 @@ function pintarFoto() {
   }
   $('foto-preview').hidden = !S.fotoBlob;
   $('foto-quitar').hidden = !S.fotoBlob;
+  $('btn-leer').hidden = !S.fotoBlob;
 }
 
 async function alElegirFoto(input) {
@@ -232,8 +236,81 @@ async function alElegirFoto(input) {
   try {
     S.fotoBlob = await comprimir(f);
     S.fotoCambiada = true;
+    S.ocrFuente = f;
     pintarFoto();
+    leerTicket();
   } catch (e) { toast('No se pudo procesar la foto'); }
+}
+
+/* ---------- lectura automática del ticket (OCR local) ---------- */
+function resetOCR() {
+  S.ocrToken++;
+  S.ocrFuente = null;
+  $('ocr-estado').textContent = '';
+  $('ocr-estado').hidden = true;
+  $('ocr-det').hidden = true;
+  $('ocr-texto').textContent = '';
+  $('btn-leer').disabled = false;
+  document.querySelectorAll('.sugerido').forEach((el) => el.classList.remove('sugerido'));
+}
+
+function marcar(el) { el.classList.add('sugerido'); }
+
+function aplicarLectura(r) {
+  const nuevo = !S.editing;
+  const hechos = [];
+  if (r.cents && !$('f-importe').value.trim()) { $('f-importe').value = centsATexto(r.cents); marcar($('f-importe')); }
+  if (r.cents) hechos.push(fmt(r.cents) + (r.confImporte === 'baja' ? ' (dudoso)' : ''));
+  if (r.comercio && !$('f-comercio').value.trim()) { $('f-comercio').value = r.comercio; marcar($('f-comercio')); }
+  if (r.comercio) hechos.push(r.comercio);
+  if (r.fecha && nuevo && !S.fechaTocada) { $('f-fecha').value = r.fecha; marcar($('f-fecha')); }
+  if (r.fecha) hechos.push(r.fecha.split('-').reverse().join('/'));
+  autocompletar();
+  if (r.categoria && !S.cat) { S.cat = r.categoria; pintarChips(); }
+  if (S.cat) hechos.push(S.cat);
+  if (r.ult4 && !S.tarjetaTocada) {
+    const alias = S.cards.find((c) => c.includes(r.ult4));
+    if (alias) { pintarTarjetas(alias); marcar($('f-tarjeta-sel')); hechos.push(alias); }
+  }
+  const falta = [];
+  if (!r.cents) falta.push('el importe');
+  if (!r.comercio) falta.push('el comercio');
+  if (!r.fecha) falta.push('la fecha');
+  const est = $('ocr-estado');
+  est.className = 'ocr-estado' + (r.cents ? '' : ' error');
+  est.textContent = (hechos.length ? 'Leído: ' + hechos.join(' · ') + '. Revisa los datos marcados en naranja antes de guardar.' : 'No he podido leer datos del ticket.') +
+    (falta.length ? ' No he encontrado ' + falta.join(', ') + '.' : '');
+  est.hidden = false;
+  $('ocr-texto').textContent = r.texto || '(sin texto)';
+  $('ocr-det').hidden = false;
+}
+
+async function leerTicket() {
+  const fuente = S.ocrFuente || S.fotoBlob;
+  if (!fuente) return;
+  const token = ++S.ocrToken;
+  const est = $('ocr-estado');
+  est.className = 'ocr-estado'; est.hidden = false;
+  est.textContent = 'Preparando el lector… (la primera vez tarda un poco más)';
+  $('btn-leer').disabled = true;
+  try {
+    const r = await Lector.leer(fuente, {
+      cats: S.cats,
+      progreso: (m) => {
+        if (token !== S.ocrToken) return;
+        if (m.status === 'recognizing text') est.textContent = `Leyendo ticket… ${Math.round((m.progress || 0) * 100)}%`;
+        else est.textContent = 'Preparando el lector… (la primera vez tarda un poco más)';
+      }
+    });
+    if (token !== S.ocrToken) return;
+    aplicarLectura(r);
+  } catch (e) {
+    if (token !== S.ocrToken) return;
+    est.className = 'ocr-estado error';
+    est.textContent = 'No se pudo leer el ticket' + (navigator.onLine ? '.' : ' (la primera vez hace falta conexión para preparar el lector).') + ' Introduce los datos a mano.';
+  } finally {
+    if (token === S.ocrToken) $('btn-leer').disabled = false;
+  }
 }
 
 /* ---------- formulario ---------- */
@@ -257,7 +334,8 @@ function pintarComercios() {
 async function abrirForm(id) {
   const t = id ? S.tickets.find((x) => x.id === id) : null;
   S.editing = t ? t.id : null;
-  S.fotoBlob = null; S.fotoCambiada = false; S.tarjetaTocada = !!t;
+  resetOCR();
+  S.fotoBlob = null; S.fotoCambiada = false; S.tarjetaTocada = !!t; S.fechaTocada = false;
   $('form-titulo').textContent = t ? 'Editar ticket' : 'Nuevo ticket';
   $('form-eliminar').hidden = !t;
   $('f-importe').value = t ? centsATexto(t.cents) : '';
@@ -294,6 +372,7 @@ async function guardar(ev) {
   if (!comercio) { toast('Indica el comercio'); $('f-comercio').focus(); return; }
   if (!fecha) { toast('Indica la fecha'); return; }
 
+  S.ocrToken++;
   const previo = S.editing ? S.tickets.find((x) => x.id === S.editing) : null;
   const ahora = new Date().toISOString();
   const tk = {
@@ -480,8 +559,12 @@ function enlazar() {
   $('form-eliminar').onclick = eliminar;
   $('in-camara').onchange = (e) => alElegirFoto(e.target);
   $('in-galeria').onchange = (e) => alElegirFoto(e.target);
-  $('foto-quitar').onclick = () => { S.fotoBlob = null; S.fotoCambiada = true; pintarFoto(); };
+  $('foto-quitar').onclick = () => { S.fotoBlob = null; S.fotoCambiada = true; S.ocrFuente = null; S.ocrToken++; $('ocr-estado').hidden = true; $('ocr-det').hidden = true; pintarFoto(); };
   $('foto-img').onclick = abrirVisor;
+  $('btn-leer').onclick = leerTicket;
+  $('f-fecha').addEventListener('input', () => { S.fechaTocada = true; });
+  $('form').addEventListener('input', (e) => e.target.classList.remove('sugerido'));
+  $('form').addEventListener('change', (e) => e.target.classList.remove('sugerido'));
   $('visor-cerrar').onclick = () => history.back();
   $('visor').onclick = (e) => { if (e.target.id === 'visor') history.back(); };
   $('f-comercio').onchange = autocompletar;

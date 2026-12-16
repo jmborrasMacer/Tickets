@@ -1,17 +1,33 @@
-const CACHE = 'tickets-v2';
+const CACHE = 'tickets-v4';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './lector.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'
 ];
 
+// Motor de lectura de tickets (≈6 MB). Se descarga una vez y queda en caché para usarlo sin conexión.
+const VENDOR = [
+  './vendor/tesseract.min.js',
+  './vendor/worker.min.js',
+  './vendor/tesseract-core-simd-lstm.wasm.js',
+  './vendor/spa.traineddata.gz'
+];
+
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(async (c) => {
+        await c.addAll(ASSETS);
+        await Promise.allSettled(VENDOR.map((u) => c.add(u)));
+      })
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {

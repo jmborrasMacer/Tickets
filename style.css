@@ -107,3 +107,11 @@ form { display: grid; gap: 14px; }
 .nota { margin: 0; color: var(--sub); font-size: .86rem; }
 
 .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #111; color: #fff; padding: 10px 16px; border-radius: 12px; z-index: 30; max-width: 90vw; font-size: .92rem; }
+
+/* lector de tickets */
+.ocr-estado { margin: 0; background: var(--acc-soft); border-radius: 12px; padding: 10px 12px; font-size: .9rem; }
+.ocr-estado.error { background: var(--warn); color: var(--warn-txt); }
+.ocr-det { font-size: .85rem; color: var(--sub); }
+.ocr-det pre { white-space: pre-wrap; word-break: break-word; font-size: .75rem; max-height: 220px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; color: var(--txt); }
+.sugerido { box-shadow: 0 0 0 2px #f59e0b; }
+.chip.sugerido { border-color: #f59e0b; }
