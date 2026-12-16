@@ -62,7 +62,10 @@
         <label class="btn" for="in-camara">📷 Hacer foto</label>
         <label class="btn sec" for="in-galeria">🖼️ Galería</label>
         <button type="button" id="foto-quitar" class="btn sec" hidden>Quitar</button>
+        <button type="button" id="btn-leer" class="btn sec" hidden>🔍 Leer ticket</button>
       </div>
+      <p id="ocr-estado" class="ocr-estado" hidden></p>
+      <details id="ocr-det" class="ocr-det" hidden><summary>Ver texto leído</summary><pre id="ocr-texto"></pre></details>
       <input id="in-camara" type="file" accept="image/*" capture="environment" hidden>
       <input id="in-galeria" type="file" accept="image/*" hidden>
     </div>
@@ -155,6 +158,7 @@
 
 <div id="toast" class="toast" hidden></div>
 
+<script src="lector.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
