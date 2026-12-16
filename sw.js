@@ -1,4 +1,4 @@
-const CACHE = 'tickets-v4';
+const CACHE = 'tickets-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -19,15 +19,15 @@ const VENDOR = [
   './vendor/spa.traineddata.gz'
 ];
 
+// Al instalar se pide siempre a la red ({cache:'reload'}), saltándose la caché HTTP del navegador,
+// para no guardar versiones antiguas de los archivos.
 self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(CACHE)
-      .then(async (c) => {
-        await c.addAll(ASSETS);
-        await Promise.allSettled(VENDOR.map((u) => c.add(u)));
-      })
-      .then(() => self.skipWaiting())
-  );
+  e.waitUntil((async () => {
+    const c = await caches.open(CACHE);
+    await Promise.all(ASSETS.map((u) => c.add(new Request(u, { cache: 'reload' }))));
+    await Promise.allSettled(VENDOR.map((u) => c.add(new Request(u, { cache: 'reload' }))));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
@@ -38,19 +38,31 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Caché primero; si no está, red. Los datos del usuario nunca pasan por aquí (están en IndexedDB).
+function guardar(req, res) {
+  if (res && res.ok) {
+    const copia = res.clone();
+    caches.open(CACHE).then((c) => c.put(req, copia)).catch(() => {});
+  }
+  return res;
+}
+
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return;
+
+  // Motor de lectura (grande y que no cambia): primero la caché.
+  if (url.pathname.includes('/vendor/')) {
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => guardar(req, res))));
+    return;
+  }
+
+  // Resto de la app: primero la red (siempre lo último, revalidando), y sin conexión la copia guardada.
+  // Los datos del usuario no pasan por aquí: están en IndexedDB.
   e.respondWith(
-    caches.match(e.request).then((hit) => {
-      if (hit) return hit;
-      return fetch(e.request).then((res) => {
-        if (res.ok && new URL(e.request.url).origin === location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copy));
-        }
-        return res;
-      }).catch(() => caches.match('./index.html'));
-    })
+    fetch(new Request(req.url, { cache: 'no-cache' }))
+      .then((res) => guardar(req, res))
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('./index.html')))
   );
 });

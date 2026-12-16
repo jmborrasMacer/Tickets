@@ -605,6 +605,21 @@ function cambiarMes(delta) {
 
 /* ---------- arranque ---------- */
 async function iniciar() {
+  // Autorreparación: si la página guardada es una versión antigua distinta de este script,
+  // se vacía la caché de la app (nunca los datos) y se recarga una vez.
+  if (!$('ocr-estado') || !$('btn-leer')) {
+    if (!sessionStorage.getItem('reparado')) {
+      try { sessionStorage.setItem('reparado', '1'); } catch (_) { /* nada */ }
+      try {
+        if ('serviceWorker' in navigator) (await navigator.serviceWorker.getRegistrations()).forEach((r) => r.unregister());
+        if (window.caches) (await caches.keys()).forEach((k) => caches.delete(k));
+      } catch (_) { /* nada */ }
+      location.reload();
+      return;
+    }
+    document.body.innerHTML = '<p style="padding:24px">La app está desactualizada. Cierra y vuelve a abrirla con conexión a internet.</p>';
+    return;
+  }
   try {
     db = await abrirDB();
     await cargarTodo();
