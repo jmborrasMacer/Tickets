@@ -90,6 +90,7 @@ async function cargarTodo() {
   const t = db.transaction(['tickets', 'meta'], 'readonly');
   const [tickets, metas] = await Promise.all([req(t.objectStore('tickets').getAll()), req(t.objectStore('meta').getAll())]);
   S.tickets = tickets;
+  invalidarCopia();
   S.meta = {};
   metas.forEach((m) => { S.meta[m.k] = m.v; });
   S.cats = Array.isArray(S.meta.categorias) && S.meta.categorias.length ? S.meta.categorias : DEF_CATS.slice();
@@ -103,6 +104,7 @@ async function setMeta(k, v) {
   t.objectStore('meta').put({ k, v });
   await done(t);
   S.meta[k] = v;
+  invalidarCopia();
 }
 
 /* ---------- navegación ---------- */
@@ -469,14 +471,30 @@ async function exportar() {
   } catch (e) { toast('Error en la copia: ' + e.message, 5000); }
 }
 
-async function compartir() {
-  try {
-    if (!S.tickets.length) { toast('No hay tickets que guardar'); return; }
-    const file = new File([await construirCopia()], nombreCopia(), { type: 'application/json' });
-    await navigator.share({ files: [file], title: 'Copia de tickets' });
-    await marcarCopia();
-    toast('Copia compartida');
-  } catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir: ' + e.message, 5000); }
+// El menú de compartir de Android solo se abre si se pide justo al pulsar el botón (activación del usuario).
+// Por eso la copia se prepara antes, al abrir Ajustes, y aquí solo se envía.
+var copiaPreparada = null, preparando = null, generacion = 0;
+function invalidarCopia() { copiaPreparada = null; generacion++; }
+function prepararCopia() {
+  if (copiaPreparada || preparando) return preparando;
+  const g = generacion;
+  preparando = construirCopia().then((b) => { if (g === generacion) copiaPreparada = b; }).catch(() => {}).finally(() => { preparando = null; });
+  return preparando;
+}
+
+function compartir() {
+  if (!S.tickets.length) { toast('No hay tickets que guardar'); return; }
+  if (!copiaPreparada) { prepararCopia(); toast('Preparando la copia… pulsa de nuevo en un momento'); return; }
+  const blob = copiaPreparada;
+  const file = new File([blob], nombreCopia(), { type: 'application/json' });
+  navigator.share({ files: [file], title: 'Copia de tickets' })
+    .then(() => marcarCopia().then(() => toast('Copia compartida')))
+    .catch((e) => {
+      if (e && e.name === 'AbortError') return; // el usuario canceló
+      descargar(blob, nombreCopia());
+      marcarCopia();
+      toast('No se pudo compartir. La copia se ha descargado en el móvil (carpeta Descargas); súbela a Drive desde ahí.', 8000);
+    });
 }
 
 async function importar(input) {
@@ -538,6 +556,7 @@ function csv() {
 
 /* ---------- ajustes ---------- */
 async function pintarAjustes() {
+  prepararCopia();
   $('pres-total').value = S.pres.total ? centsATexto(S.pres.total) : '';
   $('pres-cats').innerHTML = S.cats.map((c) => `<label class="pres-cat"><span>${icono(c)} ${esc(c)}</span><input type="text" inputmode="decimal" data-cat="${esc(c)}" placeholder="—" value="${S.pres.cats[c] ? centsATexto(S.pres.cats[c]) : ''}"></label>`).join('');
   $('ed-categorias').value = S.cats.join('\n');
