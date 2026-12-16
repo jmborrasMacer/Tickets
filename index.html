@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Tickets de tarjeta</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== LISTADO ===== -->
+<main id="vista-lista" class="vista">
+  <header class="barra">
+    <h1>Tickets</h1>
+    <button id="btn-ajustes" class="icono" aria-label="Ajustes">⚙️</button>
+  </header>
+
+  <div id="aviso-copia" class="aviso" hidden>
+    <span id="aviso-texto"></span>
+    <button id="aviso-ir" class="enlace">Hacer copia</button>
+  </div>
+
+  <div class="mes">
+    <button id="mes-ant" class="icono" aria-label="Mes anterior">‹</button>
+    <button id="mes-label" class="mes-label" aria-label="Alternar mes / todo"></button>
+    <button id="mes-sig" class="icono" aria-label="Mes siguiente">›</button>
+  </div>
+
+  <section class="resumen">
+    <div class="total"><span id="total-importe">0,00 €</span><small id="total-n">0 tickets</small></div>
+    <div id="desglose" class="desglose"></div>
+  </section>
+
+  <section class="filtros">
+    <input id="f-buscar" type="search" placeholder="Buscar comercio o nota…" autocomplete="off">
+    <select id="f-categoria" aria-label="Filtrar por categoría"></select>
+    <select id="f-tarjeta" aria-label="Filtrar por tarjeta"></select>
+  </section>
+
+  <section id="lista" class="lista"></section>
+  <p id="vacio" class="vacio" hidden>No hay tickets en este periodo.<br>Pulsa <b>＋</b> para añadir el primero.</p>
+
+  <button id="fab" class="fab" aria-label="Añadir ticket">＋</button>
+</main>
+
+<!-- ===== FORMULARIO ===== -->
+<section id="vista-form" class="vista" hidden>
+  <header class="barra">
+    <button id="form-cerrar" class="icono" aria-label="Cerrar">✕</button>
+    <h1 id="form-titulo">Nuevo ticket</h1>
+    <button id="form-guardar-top" class="primario peq">Guardar</button>
+  </header>
+
+  <form id="form" autocomplete="off">
+    <div class="foto-box">
+      <div id="foto-preview" class="foto-preview" hidden><img id="foto-img" alt="Foto del ticket"></div>
+      <div class="fila">
+        <label class="btn" for="in-camara">📷 Hacer foto</label>
+        <label class="btn sec" for="in-galeria">🖼️ Galería</label>
+        <button type="button" id="foto-quitar" class="btn sec" hidden>Quitar</button>
+      </div>
+      <input id="in-camara" type="file" accept="image/*" capture="environment" hidden>
+      <input id="in-galeria" type="file" accept="image/*" hidden>
+    </div>
+
+    <label class="campo">Importe (€)
+      <input id="f-importe" type="text" inputmode="decimal" placeholder="0,00" required>
+    </label>
+
+    <label class="campo">Comercio
+      <input id="f-comercio" type="text" list="lista-comercios" placeholder="Ej. Mercadona" required>
+      <datalist id="lista-comercios"></datalist>
+    </label>
+
+    <label class="campo">Fecha
+      <input id="f-fecha" type="date" required>
+    </label>
+
+    <div class="campo">Categoría
+      <div id="chips" class="chips"></div>
+    </div>
+
+    <label class="campo">Tarjeta
+      <select id="f-tarjeta-sel"></select>
+    </label>
+
+    <label class="campo">Nota (opcional)
+      <input id="f-nota" type="text" placeholder="Motivo, referencia…">
+    </label>
+
+    <div class="fila final">
+      <button type="submit" class="primario">Guardar</button>
+      <button type="button" id="form-eliminar" class="peligro" hidden>Eliminar</button>
+    </div>
+  </form>
+</section>
+
+<!-- ===== DETALLE DE FOTO ===== -->
+<div id="visor" class="visor" hidden>
+  <button id="visor-cerrar" class="icono visor-x" aria-label="Cerrar">✕</button>
+  <img id="visor-img" alt="Ticket ampliado">
+</div>
+
+<!-- ===== AJUSTES ===== -->
+<section id="vista-ajustes" class="vista" hidden>
+  <header class="barra">
+    <button id="ajustes-cerrar" class="icono" aria-label="Volver">‹</button>
+    <h1>Ajustes</h1>
+    <span></span>
+  </header>
+
+  <div class="bloque">
+    <h2>Copia de seguridad</h2>
+    <p class="nota">Los tickets y las fotos solo están en este móvil. Si borras los datos de Chrome o desinstalas la app, se pierden. Haz copias con regularidad y guárdalas fuera del móvil (Drive, correo…).</p>
+    <p id="ultima-copia" class="nota"></p>
+    <div class="fila">
+      <button id="btn-exportar" class="btn">💾 Descargar copia</button>
+      <button id="btn-compartir" class="btn sec" hidden>📤 Compartir copia</button>
+    </div>
+    <div class="fila">
+      <label class="btn sec" for="in-importar">📥 Restaurar copia</label>
+      <input id="in-importar" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p class="nota">Restaurar añade los tickets de la copia que no existan ya en este móvil; no borra nada.</p>
+  </div>
+
+  <div class="bloque">
+    <h2>Exportar a Excel</h2>
+    <button id="btn-csv" class="btn">📄 Descargar CSV (todos los tickets)</button>
+    <p class="nota">Separado por «;» y con coma decimal, listo para abrir en Excel en español.</p>
+  </div>
+
+  <div class="bloque">
+    <h2>Categorías</h2>
+    <textarea id="ed-categorias" rows="8" spellcheck="false"></textarea>
+    <p class="nota">Una por línea.</p>
+  </div>
+
+  <div class="bloque">
+    <h2>Tarjetas</h2>
+    <textarea id="ed-tarjetas" rows="4" spellcheck="false"></textarea>
+    <p class="nota">Una por línea. Usa un alias (p. ej. «Visa 1234»). No pongas el número completo de la tarjeta.</p>
+    <button id="btn-guardar-ajustes" class="primario">Guardar categorías y tarjetas</button>
+  </div>
+
+  <div class="bloque">
+    <h2>Almacenamiento</h2>
+    <p id="info-almacen" class="nota"></p>
+  </div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
