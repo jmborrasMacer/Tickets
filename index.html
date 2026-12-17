@@ -134,6 +134,17 @@
   </header>
 
   <div class="bloque">
+    <h2>Sincronización</h2>
+    <p id="sync-estado" class="nota"></p>
+    <div class="fila">
+      <button id="btn-sync-entrar" class="btn" hidden>☁️ Iniciar sesión con Google</button>
+      <button id="btn-sync-ahora" class="btn" hidden>🔄 Sincronizar ahora</button>
+      <button id="btn-sync-salir" class="btn sec" hidden>Cerrar sesión</button>
+    </div>
+    <p class="nota">Con la sesión iniciada, los tickets, las fotos y los ajustes se guardan también en tu cuenta de Firebase y se comparten entre el móvil y el ordenador. Sin conexión la app sigue funcionando y sube los cambios al volver.</p>
+  </div>
+
+  <div class="bloque">
     <h2>Copia de seguridad</h2>
     <p class="nota">Los tickets y las fotos solo están en este móvil. Si borras los datos de Chrome o desinstalas la app, se pierden. Haz copias con regularidad y guárdalas fuera del móvil (Drive, correo…).</p>
     <p id="ultima-copia" class="nota"></p>
@@ -188,6 +199,8 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="lector.js"></script>
+<script src="vendor/firebase.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,10 +1,11 @@
-const CACHE = 'tickets-v5';
+const CACHE = 'tickets-v6';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './lector.js',
+  './sync.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -13,6 +14,7 @@ const ASSETS = [
 
 // Motor de lectura de tickets (≈6 MB). Se descarga una vez y queda en caché para usarlo sin conexión.
 const VENDOR = [
+  './vendor/firebase.js',
   './vendor/tesseract.min.js',
   './vendor/worker.min.js',
   './vendor/tesseract-core-simd-lstm.wasm.js',

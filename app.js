@@ -1,5 +1,5 @@
 'use strict';
-/* Tickets de tarjeta — PWA personal. Todos los datos viven en IndexedDB de este dispositivo. */
+/* Tickets de tarjeta — PWA personal. Los datos viven en IndexedDB de este dispositivo y, si se inicia sesión, se sincronizan con Firebase (sync.js). */
 
 const $ = (id) => document.getElementById(id);
 const DEF_CATS = ['Alimentación', 'Restaurantes', 'Combustible', 'Transporte', 'Ocio', 'Salud', 'Hogar', 'Ropa', 'Compras', 'Suscripciones', 'Otros'];
@@ -99,11 +99,20 @@ async function cargarTodo() {
   S.pres = { total: Number.isInteger(pr.total) && pr.total > 0 ? pr.total : null, cats: pr.cats && typeof pr.cats === 'object' ? pr.cats : {} };
 }
 
+const SYNC_META = ['categorias', 'tarjetas', 'presupuesto'];
+// Anota cuándo se cambió cada ajuste, para que la sincronización sepa cuál es el más reciente.
+const modAjustes = (...ks) => { const m = { ...(S.meta.metaMod || {}) }; const ahora = new Date().toISOString(); ks.forEach((k) => { m[k] = ahora; }); return m; };
+const avisarSync = () => { if (window.Sync) Sync.cambio(); };
+
 async function setMeta(k, v) {
   const t = db.transaction('meta', 'readwrite');
   t.objectStore('meta').put({ k, v });
+  const sync = SYNC_META.includes(k);
+  const mm = sync ? modAjustes(k) : null;
+  if (sync) t.objectStore('meta').put({ k: 'metaMod', v: mm });
   await done(t);
   S.meta[k] = v;
+  if (sync) { S.meta.metaMod = mm; avisarSync(); }
   invalidarCopia();
 }
 
@@ -390,13 +399,14 @@ async function guardar(ev) {
     nota: $('f-nota').value.trim(),
     tieneFoto: !!S.fotoBlob,
     creado: previo ? previo.creado : ahora,
-    modificado: ahora
+    modificado: ahora,
+    fotoV: (S.fotoCambiada || !previo) ? ahora : (previo.fotoV || previo.creado)
   };
   try {
     const t = db.transaction(['tickets', 'fotos', 'meta'], 'readwrite');
     t.objectStore('tickets').put(tk);
     if (S.fotoCambiada || !previo) {
-      if (S.fotoBlob) t.objectStore('fotos').put({ id: tk.id, blob: S.fotoBlob });
+      if (S.fotoBlob) t.objectStore('fotos').put({ id: tk.id, blob: S.fotoBlob, fotoV: tk.fotoV });
       else t.objectStore('fotos').delete(tk.id);
     }
     t.objectStore('meta').put({ k: 'ultimaTarjeta', v: tk.tarjeta });
@@ -407,6 +417,7 @@ async function guardar(ev) {
     return;
   }
   await cargarTodo();
+  avisarSync();
   if (S.month && !fecha.startsWith(S.month)) S.month = fecha.slice(0, 7);
   const avisos = avisosPresupuesto(tk, previo);
   if (avisos.length) toast((previo ? 'Ticket actualizado. ' : 'Ticket guardado. ') + avisos.join(' · '), 7000);
@@ -417,11 +428,14 @@ async function guardar(ev) {
 async function eliminar() {
   if (!S.editing) return;
   if (!confirm('¿Eliminar este ticket y su foto? No se puede deshacer.')) return;
-  const t = db.transaction(['tickets', 'fotos'], 'readwrite');
+  const t = db.transaction(['tickets', 'fotos', 'meta'], 'readwrite');
   t.objectStore('tickets').delete(S.editing);
   t.objectStore('fotos').delete(S.editing);
+  // Se recuerda el borrado para que la sincronización lo propague a los demás dispositivos.
+  t.objectStore('meta').put({ k: 'borrados', v: { ...(S.meta.borrados || {}), [S.editing]: new Date().toISOString() } });
   await done(t);
   await cargarTodo();
+  avisarSync();
   toast('Ticket eliminado');
   cerrarVista();
 }
@@ -516,17 +530,19 @@ async function importar(input) {
         tk: {
           id: String(raw.id), fecha: raw.fecha, comercio: String(raw.comercio), cents,
           categoria: String(raw.categoria || ''), tarjeta: String(raw.tarjeta || ''), nota: String(raw.nota || ''),
-          tieneFoto: !!blob, creado: raw.creado || new Date().toISOString(), modificado: raw.modificado || raw.creado || new Date().toISOString()
+          tieneFoto: !!blob, creado: raw.creado || new Date().toISOString(), modificado: raw.modificado || raw.creado || new Date().toISOString(),
+          fotoV: raw.fotoV || raw.modificado || raw.creado || new Date().toISOString()
         }, blob
       });
     }
     const aj = data.ajustes || {};
     const cats = [...new Set([...S.cats, ...(Array.isArray(aj.categorias) ? aj.categorias.map(String) : [])])];
     const cards = [...new Set([...S.cards, ...(Array.isArray(aj.tarjetas) ? aj.tarjetas.map(String) : [])])];
+    let importaPres = false;
     const t = db.transaction(['tickets', 'fotos', 'meta'], 'readwrite');
     for (const { tk, blob } of nuevos) {
       t.objectStore('tickets').put(tk);
-      if (blob) t.objectStore('fotos').put({ id: tk.id, blob });
+      if (blob) t.objectStore('fotos').put({ id: tk.id, blob, fotoV: tk.fotoV });
     }
     t.objectStore('meta').put({ k: 'categorias', v: cats });
     t.objectStore('meta').put({ k: 'tarjetas', v: cards });
@@ -536,9 +552,14 @@ async function importar(input) {
       const cs = {};
       Object.entries(pi.cats || {}).forEach(([k, v]) => { if (ent(v)) cs[String(k)] = v; });
       t.objectStore('meta').put({ k: 'presupuesto', v: { total: ent(pi.total), cats: cs } });
+      importaPres = true;
     }
+    // Lo restaurado debe subirse a la nube aunque su fecha sea antigua.
+    t.objectStore('meta').put({ k: 'metaMod', v: modAjustes('categorias', 'tarjetas', ...(importaPres ? ['presupuesto'] : [])) });
+    t.objectStore('meta').put({ k: 'syncPush', v: '' });
     await done(t);
     await cargarTodo();
+    avisarSync();
     pintarAjustes(); renderLista();
     toast(`Restaurados ${nuevos.length} ticket${nuevos.length === 1 ? '' : 's'}`, 3500);
   } catch (e) { toast('No se pudo restaurar: ' + e.message, 5000); }
@@ -557,6 +578,7 @@ function csv() {
 /* ---------- ajustes ---------- */
 async function pintarAjustes() {
   prepararCopia();
+  if (window.Sync) Sync.pintar();
   $('pres-total').value = S.pres.total ? centsATexto(S.pres.total) : '';
   $('pres-cats').innerHTML = S.cats.map((c) => `<label class="pres-cat"><span>${icono(c)} ${esc(c)}</span><input type="text" inputmode="decimal" data-cat="${esc(c)}" placeholder="—" value="${S.pres.cats[c] ? centsATexto(S.pres.cats[c]) : ''}"></label>`).join('');
   $('ed-categorias').value = S.cats.join('\n');
@@ -578,8 +600,10 @@ async function guardarAjustes() {
   const t = db.transaction('meta', 'readwrite');
   t.objectStore('meta').put({ k: 'categorias', v: cats.length ? cats : DEF_CATS.slice() });
   t.objectStore('meta').put({ k: 'tarjetas', v: cards.length ? cards : DEF_CARDS.slice() });
+  t.objectStore('meta').put({ k: 'metaMod', v: modAjustes('categorias', 'tarjetas') });
   await done(t);
   await cargarTodo();
+  avisarSync();
   pintarAjustes();
   toast('Ajustes guardados');
 }
@@ -849,6 +873,7 @@ async function iniciar() {
   enlazar();
   mostrar('vista-lista');
   renderLista();
+  if (window.Sync) Sync.arrancar();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});

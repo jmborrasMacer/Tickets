@@ -150,3 +150,6 @@ form { display: grid; gap: 14px; }
 .cat-pres.mal { color: var(--danger); font-weight: 700; }
 .cat-pres.med { color: #b45309; font-weight: 700; }
 .nota-grafico { font-size: .8rem; color: var(--sub); margin: 0; }
+
+#sync-estado.error { color: #b91c1c; font-weight: 600; }
+@media (prefers-color-scheme: dark) { #sync-estado.error { color: #fca5a5; } }
