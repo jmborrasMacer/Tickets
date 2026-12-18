@@ -896,6 +896,7 @@ function enlazarBancos() {
   $('movs-cerrar').onclick = cerrarVista;
   $('movs-subir').onclick = abrirImport;
   $('movs-lote').onclick = abrirLote;
+  $('home-lote').onclick = abrirLote;
   $('movs-reclas').onclick = reclasificarTodo;
   $('lote-cerrar').onclick = cerrarVista;
   $('lote-lista').onchange = (e) => { const sel = e.target.closest('select[data-i]'); if (sel) asignarGrupo(Number(sel.dataset.i), sel.value); };

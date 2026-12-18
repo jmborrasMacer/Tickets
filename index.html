@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 
@@ -37,6 +37,7 @@
   <section class="resumen">
     <div class="total"><span id="total-importe">0,00 €</span><small id="total-n">0 tickets</small></div>
     <div id="balance" class="balance" hidden></div>
+    <button id="home-lote" class="enlace" hidden></button>
     <div id="pres-linea" class="pres" hidden><div id="pres-txt" class="pres-txt"></div><div class="rail"><i id="pres-barra"></i></div></div>
     <button id="pres-definir" class="enlace" hidden>Definir un presupuesto mensual</button>
   </section>
@@ -207,7 +208,7 @@
 
 <!-- ===== MOVIMIENTOS DEL BANCO ===== -->
 <section id="vista-movs" class="vista" hidden>
-  <header class="barra"><button id="movs-cerrar" class="icono" aria-label="Volver">←</button><h1>Movimientos</h1><span class="acciones"><button id="movs-lote" class="enlace">🗂️ Grupos</button><button id="movs-reclas" class="enlace">🔁 Reclasificar</button><button id="movs-subir" class="enlace">⬆️ Subir</button></span></header>
+  <header class="barra"><button id="movs-cerrar" class="icono" aria-label="Volver">←</button><h1>Movimientos</h1><span class="acciones"><button id="movs-subir" class="enlace">⬆️ Subir</button></span></header>
   <div class="mes">
     <button id="movs-ant" class="icono" aria-label="Mes anterior">‹</button>
     <button id="movs-mes" class="mes-label"></button>
@@ -216,6 +217,7 @@
   <div id="movs-tabs" class="seg">
     <button data-tab="todos" aria-pressed="true">Todos</button><button data-tab="cuenta" aria-pressed="false">Cuenta</button><button data-tab="tarjeta" aria-pressed="false">Tarjeta</button><button data-tab="revisar" aria-pressed="false">Por revisar</button>
   </div>
+  <div class="acc-movs"><button id="movs-lote" class="primario">🗂️ Clasificar por grupos</button><button id="movs-reclas" class="btn sec">🔁 Reclasificar todo</button></div>
   <p id="movs-resumen" class="nota"></p>
   <div id="movs-lista" class="lista"></div>
 </section>

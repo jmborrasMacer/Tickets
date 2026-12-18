@@ -206,3 +206,6 @@ details label { margin-bottom: 8px; }
 .balance .neg { color: var(--danger); }
 
 .pres-txt .neg, .cat-pres .neg { color: var(--danger); }
+
+.acc-movs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 10px; }
+.acc-movs button { min-height: 44px; }

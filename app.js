@@ -216,6 +216,10 @@ function renderLista() {
   $('balance').hidden = !S.movs.length || !!S.fCat;
   $('balance').innerHTML = `<span class="pos">⬆ Ingresos <b>${fmt(ing)}</b></span><span class="neg">⬇ Gastos <b>${fmt(total)}</b></span><span class="${ing - total < 0 ? 'neg' : 'pos'}">Saldo <b>${fmt(ing - total)}</b></span>`;
 
+  const sinCat = S.movs.length ? gruposLote(false).length + gruposLote(true).length : 0;
+  $('home-lote').hidden = !sinCat;
+  $('home-lote').textContent = `🗂️ Clasificar ${sinCat} grupo${sinCat === 1 ? '' : 's'} sin categoría`;
+
   // gráfico de gasto por categoría
   const conPres = !!S.month && Object.keys(S.pres.cats).length > 0;
   $('home-grafico').hidden = !lista.length;
