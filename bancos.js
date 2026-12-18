@@ -4,6 +4,7 @@
    Los datos se guardan en IndexedDB (almacén «movs») y se sincronizan como los tickets. */
 
 const PAL_TARJETA = /liquid|tarj|visa|master|credito|crédito/;
+const PAL_PRESTAMO = /ptmo|prestamo|\bpt:|reembols|hipotec/;   // «LIQUID. CUOTA PTMO.» lleva «liquid» pero es un préstamo, no la tarjeta
 const PAL_TRASPASO = /traspas|transf|trf|bizum|a su favor/;
 
 /* ---------- utilidades ---------- */
@@ -345,7 +346,7 @@ async function conciliar() {
       const g = grupos[grupos.length - 1];
       if (g && g.fecha === c.fecha) { g.suma += -c.cents; g.items.push(c); } else grupos.push({ fecha: c.fecha, suma: -c.cents, items: [c] });
     }
-    const palabra = PAL_TARJETA.test(norm(d.concepto));
+    const palabra = PAL_TARJETA.test(norm(d.concepto)) && !PAL_PRESTAMO.test(norm(d.concepto));
     let hallado = null;
     for (let fin = grupos.length - 1; fin >= 0 && !hallado; fin--) {
       let suma = 0, n = 0;
@@ -410,7 +411,7 @@ function porRevisar() {
   const r = [];
   for (const m of S.movs) {
     if (m.manual || m.origen !== 'cuenta') continue;
-    if (m.tipo === 'gasto' && -m.cents > 0 && PAL_TARJETA.test(norm(m.concepto)) && /tarj|visa|master|liquid|credito/.test(norm(m.concepto))) r.push({ m, motivo: 'Parece el cargo de una tarjeta pero no coincide con las compras subidas' });
+    if (m.tipo === 'gasto' && -m.cents > 0 && !PAL_PRESTAMO.test(norm(m.concepto)) && PAL_TARJETA.test(norm(m.concepto)) && /tarj|visa|master|liquid|credito/.test(norm(m.concepto))) r.push({ m, motivo: 'Parece el cargo de una tarjeta pero no coincide con las compras subidas' });
     else if ((m.tipo === 'gasto' || m.tipo === 'ingreso') && PAL_TRASPASO.test(norm(m.concepto)) && !/nomina|pension|prestaci|devoluc/.test(norm(m.concepto))) r.push({ m, motivo: 'Posible traspaso entre tus cuentas' });
   }
   // tickets dentro del periodo de una tarjeta subida que no aparecen en ella
@@ -494,6 +495,9 @@ async function guardarMov() {
   const tipo = $('mov-tipo').value, cat = $('mov-cat').value;
   const ahora = new Date().toISOString();
   if (tipo !== m.tipo) { m.tipo = tipo; m.manual = true; m.ticketId = tipo === 'gasto' ? m.ticketId : ''; }
+  // Un movimiento de la cuenta que has abierto y guardado ya está revisado, aunque dejes el tipo como estaba:
+  // se marca como manual para que salga de «Por revisar» y la conciliación automática no lo vuelva a tocar.
+  if (m.origen === 'cuenta') m.manual = true;
   if (cat !== (m.categoria || '')) { m.categoria = cat; m.catManual = true; }
   m.modificado = ahora;
   const t = db.transaction('movs', 'readwrite');
@@ -662,7 +666,7 @@ async function importarExtracto() {
       `<li>↔️ ${r.traspasos} traspaso${r.traspasos === 1 ? '' : 's'} entre tus cuentas detectado${r.traspasos === 1 ? '' : 's'}</li>` +
       `<li>⚠️ ${rev} cosa${rev === 1 ? '' : 's'} por revisar</li></ul>` +
       `<button id="imp-ver" class="primario">Ver movimientos</button>`;
-    $('imp-ver').onclick = () => { const f = nuevos.map((m) => m.fecha).sort(); MV.mes = f[f.length - 1].slice(0, 7); MV.tab = rev ? 'revisar' : 'todos'; cerrarVista(); };
+    $('imp-ver').onclick = () => { const f = nuevos.map((m) => m.fecha).sort(); MV.mes = f[f.length - 1].slice(0, 7); if (S.month) S.month = MV.mes; MV.tab = rev ? 'revisar' : 'todos'; cerrarVista(); };
     renderLista();
   } catch (e) {
     toast('No se pudo importar: ' + (e && e.message ? e.message : e), 6000);

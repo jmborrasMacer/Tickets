@@ -192,7 +192,10 @@ function renderLista() {
   const total = lista.reduce((s, t) => s + t.cents, 0);
   $('total-importe').textContent = fmt(total);
   const hayMov = S.movs.length > 0;
-  $('total-n').textContent = hayMov ? `${lista.length} gasto${lista.length === 1 ? '' : 's'}` : `${lista.length} ticket${lista.length === 1 ? '' : 's'}`;
+  const suma = (c) => lista.filter((t) => t.canal === c).reduce((a, t) => a + t.cents, 0);
+  $('total-n').textContent = hayMov
+    ? `${lista.length} gasto${lista.length === 1 ? '' : 's'}` + (!S.canal ? ` · 💳 ${fmt(suma('tarjeta'))} + 🏦 ${fmt(suma('cuenta'))}` : '')
+    : `${lista.length} ticket${lista.length === 1 ? '' : 's'}`;
   renderPresLinea();
 
   // gráfico de gasto por categoría
@@ -876,7 +879,16 @@ function renderResumen() {
 function enlazar() {
   $('fab').onclick = () => abrirForm(null);
   $('lista').onclick = (e) => { const b = e.target.closest('.tk'); if (!b) return; if (b.dataset.tipo === 'mov') abrirMov(b.dataset.id); else abrirForm(b.dataset.id); };
-  $('canal-tabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.canal = b.dataset.canal; renderLista(); };
+  $('canal-tabs').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    S.canal = b.dataset.canal;
+    // si en el mes que se ve no hay nada de ese canal, salta al último mes que sí tenga
+    if (S.canal && S.month && !filtrados().length) {
+      const ms = S.items.filter((t) => t.canal === S.canal).map((t) => t.fecha.slice(0, 7)).sort();
+      if (ms.length) { S.month = ms[ms.length - 1]; toast('No había gastos de ' + S.canal + ' este mes. Te llevo a ' + mesLargo(S.month)); }
+    }
+    renderLista();
+  };
   $('form-cerrar').onclick = cerrarVista;
   $('form').onsubmit = guardar;
   $('form-guardar-top').onclick = () => guardar();
