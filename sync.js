@@ -13,6 +13,7 @@ const FB_CONFIG = {
 };
 const CORREO_PERMITIDO = 'xemabn@gmail.com';
 const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas'];
+const APP_V = 'v15';
 const FOTO_MAX = 900 * 1024; // un documento de Firestore admite 1 MiB
 
 /* ---------- adaptador sobre Firebase (se puede sustituir en pruebas) ---------- */
@@ -75,6 +76,7 @@ const Sync = (() => {
   let temporizador = null;
   let estadoTxt = '';
   let estadoErr = false;
+  let ultimo = '';         // resultado de la última sincronización (para verlo en Ajustes)
   let ajustesNube = null;  // fecha de cambio de cada ajuste que hay en la nube (se rellena al bajar)
   let sinRemoto = new Set(); // fotos que no existen en la nube (para no pedirlas en cada vuelta)
 
@@ -118,6 +120,12 @@ const Sync = (() => {
         txt = `Conectado como ${usuario.email}. ` + (u ? 'Última sincronización: ' + new Date(u).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) + '.' : 'Aún sin sincronizar.');
       }
     }
+    if (usuario || ultimo) {
+      const pr = S.pres && S.pres.total ? fmt(S.pres.total) : 'no definido';
+      const nube = ajustesNube ? (Object.keys(ajustesNube).join(', ') || 'ninguno') : '—';
+      txt += `\n[Versión ${APP_V}] Aquí: ${S.tickets.length} tickets, ${S.movs.length} movimientos, presupuesto ${pr}. Ajustes en la nube: ${nube}.` + (ultimo ? '\n' + ultimo : '');
+    }
+    el.style.whiteSpace = 'pre-line';
     el.textContent = txt;
     el.classList.toggle('error', estadoErr);
   }
@@ -165,7 +173,13 @@ const Sync = (() => {
     for (const a of ajustes) {
       if (!SYNC_KEYS.includes(a.id) || typeof a.modificado !== 'string' || typeof a.v !== 'string') continue;
       if (a.modificado > (mm[a.id] || '')) {
-        try { ta.objectStore('meta').put({ k: a.id, v: JSON.parse(a.v) }); mm[a.id] = a.modificado; cambios++; } catch (_) { /* dato dañado */ }
+        try {
+          let v = JSON.parse(a.v);
+          // tarjetas y cuentas: se juntan las listas de los dos dispositivos para no perder ningún nombre
+          if ((a.id === 'tarjetas' || a.id === 'cuentas') && Array.isArray(v) && Array.isArray(S.meta[a.id])) v = [...new Set([...v, ...S.meta[a.id]])];
+          const distinta = JSON.stringify(v) !== a.v;
+          ta.objectStore('meta').put({ k: a.id, v }); mm[a.id] = distinta ? new Date().toISOString() : a.modificado; cambios++;   // si la unión añade nombres, se vuelve a subir
+        } catch (_) { /* dato dañado */ }
       }
     }
     ta.objectStore('meta').put({ k: 'metaMod', v: mm });
@@ -223,7 +237,10 @@ const Sync = (() => {
 
   async function subir(inicio) {
     const desde = S.meta.syncPush || '';
-    const pend = S.tickets.filter((t) => t.modificado > desde);
+    // Una vez con esta versión se reenvía todo (tickets y movimientos), por si una versión anterior dio por subido algo que no llegó.
+    const completa = !S.meta.syncCompleta14;
+    const pendFotos = S.tickets.filter((t) => t.modificado > desde);
+    const pend = completa ? S.tickets.slice() : pendFotos;
     const borr = Object.entries(S.meta.borrados || {}).filter(([, ts]) => ts > desde);
     const mm = S.meta.metaMod || {};
     // Un ajuste se sube si la nube no lo tiene o lo tiene más antiguo (así también se recupera un presupuesto que
@@ -232,7 +249,7 @@ const Sync = (() => {
       (ajustesNube ? (mm[k] || '1970-01-01T00:00:00.000Z') > (ajustesNube[k] ?? '') : (mm[k] || '') > desde));
 
     // 1) fotos (antes que el ticket, para que el otro dispositivo no vea un ticket sin foto)
-    const conFoto = pend.filter((tk) => (tk.fotoV || tk.creado) > desde);
+    const conFoto = pendFotos.filter((tk) => (tk.fotoV || tk.creado) > desde);
     let n = 0;
     let omitidas = 0;
     for (const tk of conFoto) {
@@ -256,7 +273,7 @@ const Sync = (() => {
     const docs = pend.map((tk) => ({ id: tk.id, data: limpio(tk) }));
     borr.forEach(([id, ts]) => docs.push({ id, data: { id, eliminado: true, modificado: ts } }));
     if (docs.length) await conTiempo(Nube.subir('tickets', docs), 60000);
-    const movsPend = S.movs.filter((m) => m.modificado > desde);
+    const movsPend = completa ? S.movs.slice() : S.movs.filter((m) => m.modificado > desde);
     if (movsPend.length) await conTiempo(Nube.subir('movs', movsPend.map((m) => ({ id: m.id, data: { ...m } }))), 60000);
     // 3) ajustes
     if (ajustes.length) {
@@ -266,6 +283,7 @@ const Sync = (() => {
 
     const t = db.transaction('meta', 'readwrite');
     metaPut(t, 'syncPush', inicio);
+    metaPut(t, 'syncCompleta14', true);
     await done(t);
     return { subidos: docs.length + ajustes.length + movsPend.length, omitidas };
   }
@@ -285,10 +303,12 @@ const Sync = (() => {
       metaPut(t, 'syncUltima', new Date().toISOString());
       await done(t);
       if (bajados || fotos) { if (S.movs.length) await conciliar(); await refrescarPantalla(); }
+      ultimo = `Última sincronización ${new Date().toLocaleTimeString('es-ES', { timeStyle: 'short' })}: ${bajados} recibidos, ${r.subidos} enviados. Sin errores.`;
       estado('');
       if (r.omitidas) toast(`${r.omitidas} foto(s) son demasiado grandes y no se han subido`, 6000);
       else if (manual) toast(bajados || r.subidos ? `Sincronizado (${bajados} recibidos, ${r.subidos} enviados)` : 'Todo al día');
     } catch (e) {
+      ultimo = `Fallo a las ${new Date().toLocaleTimeString('es-ES', { timeStyle: 'short' })}: ${(e && e.code) || ''} ${(e && e.message) || e}`;
       estado(mensajeError(e), true);
       if (manual) toast(mensajeError(e), 7000);
     } finally {
