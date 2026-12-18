@@ -15,8 +15,8 @@
 <!-- ===== LISTADO ===== -->
 <main id="vista-lista" class="vista">
   <header class="barra">
-    <h1>Tickets</h1>
-    <span class="acciones"><button id="btn-resumen" class="icono" aria-label="Resumen y gráficos">📊</button><button id="btn-ajustes" class="icono" aria-label="Ajustes">⚙️</button></span>
+    <h1>Gastos</h1>
+    <span class="acciones"><button id="btn-movs" class="icono" aria-label="Movimientos del banco">🏦</button><button id="btn-resumen" class="icono" aria-label="Resumen y gráficos">📊</button><button id="btn-ajustes" class="icono" aria-label="Ajustes">⚙️</button></span>
   </header>
 
   <div id="aviso-copia" class="aviso" hidden>
@@ -30,18 +30,22 @@
     <button id="mes-sig" class="icono" aria-label="Mes siguiente">›</button>
   </div>
 
+  <div id="canal-tabs" class="seg" hidden>
+    <button data-canal="" aria-pressed="true">Todo</button><button data-canal="tarjeta" aria-pressed="false">Tarjeta</button><button data-canal="cuenta" aria-pressed="false">Cuenta</button>
+  </div>
+
   <section class="resumen">
     <div class="total"><span id="total-importe">0,00 €</span><small id="total-n">0 tickets</small></div>
     <div id="pres-linea" class="pres" hidden><div id="pres-txt" class="pres-txt"></div><div class="rail"><i id="pres-barra"></i></div></div>
-    <div id="desglose" class="desglose"></div>
+    <button id="pres-definir" class="enlace" hidden>Definir un presupuesto mensual</button>
   </section>
 
-  <section class="filtros">
-    <input id="f-buscar" type="search" placeholder="Buscar comercio o nota…" autocomplete="off">
-    <select id="f-categoria" aria-label="Filtrar por categoría"></select>
-    <select id="f-tarjeta" aria-label="Filtrar por tarjeta"></select>
+  <section id="home-grafico" class="seccion" hidden>
+    <h2>Gasto por categoría</h2>
+    <div id="desglose"></div>
   </section>
 
+  <h2 id="lista-titulo" class="lista-titulo" hidden>Tickets</h2>
   <section id="lista" class="lista"></section>
   <p id="vacio" class="vacio" hidden>No hay tickets en este periodo.<br>Pulsa <b>＋</b> para añadir el primero.</p>
 
@@ -76,8 +80,8 @@
     </label>
 
     <label class="campo">Comercio
-      <input id="f-comercio" type="text" list="lista-comercios" placeholder="Ej. Mercadona" required>
-      <datalist id="lista-comercios"></datalist>
+      <input id="f-comercio" type="text" placeholder="Escribe para buscar o añadir. Ej. Mercadona" required>
+      <div id="sug-comercios" class="chips sug"></div>
     </label>
 
     <label class="campo">Fecha
@@ -198,9 +202,65 @@
 
 <div id="toast" class="toast" hidden></div>
 
+
+<!-- ===== MOVIMIENTOS DEL BANCO ===== -->
+<section id="vista-movs" class="vista" hidden>
+  <header class="barra"><button id="movs-cerrar" class="icono" aria-label="Volver">←</button><h1>Movimientos</h1><span class="acciones"><button id="movs-subir" class="enlace">⬆️ Subir</button></span></header>
+  <div class="mes">
+    <button id="movs-ant" class="icono" aria-label="Mes anterior">‹</button>
+    <button id="movs-mes" class="mes-label"></button>
+    <button id="movs-sig" class="icono" aria-label="Mes siguiente">›</button>
+  </div>
+  <div id="movs-tabs" class="seg">
+    <button data-tab="todos" aria-pressed="true">Todos</button><button data-tab="cuenta" aria-pressed="false">Cuenta</button><button data-tab="tarjeta" aria-pressed="false">Tarjeta</button><button data-tab="revisar" aria-pressed="false">Por revisar</button>
+  </div>
+  <p id="movs-resumen" class="nota"></p>
+  <div id="movs-lista" class="lista"></div>
+</section>
+
+<section id="vista-import" class="vista" hidden>
+  <header class="barra"><button id="import-cerrar" class="icono" aria-label="Volver">←</button><h1>Subir movimientos</h1></header>
+  <div class="bloque">
+    <p class="nota">Sube el extracto en Excel o CSV tal como lo descargas del banco. Si subes el mismo periodo dos veces, no se duplica nada.</p>
+    <div id="imp-tipo" class="seg"><button data-t="cuenta" aria-pressed="true">🏦 Cuenta corriente</button><button data-t="tarjeta" aria-pressed="false">💳 Tarjeta</button></div>
+    <label>Nombre<select id="imp-nombre"></select></label>
+    <input id="imp-nuevo" type="text" hidden>
+    <label class="archivo primario">Elegir archivo (.xlsx, .xls, .csv)<input id="imp-archivo" type="file" accept=".xlsx,.xls,.csv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+    <p id="imp-info" class="nota"></p>
+  </div>
+  <div id="imp-previa" class="bloque" hidden>
+    <h2>Vista previa</h2>
+    <p id="imp-resumen"></p>
+    <div id="imp-tabla" class="tabla"></div>
+    <details><summary>Columnas (cámbialas si algo no cuadra)</summary>
+      <label>Fecha<select id="imp-c-fecha"></select></label>
+      <label>Concepto<select id="imp-c-concepto"></select></label>
+      <label>Importe<select id="imp-c-importe"></select></label>
+      <div id="imp-cargoabono"><label>Cargo<select id="imp-c-cargo"></select></label><label>Abono<select id="imp-c-abono"></select></label></div>
+      <label class="check"><input id="imp-invertir" type="checkbox"> Invertir signos (las compras vienen en positivo)</label>
+    </details>
+    <button id="imp-importar" class="primario">Importar</button>
+  </div>
+  <div id="imp-resultado" class="bloque" hidden></div>
+</section>
+
+<section id="vista-mov" class="vista" hidden>
+  <header class="barra"><button id="mov-cerrar" class="icono" aria-label="Volver">←</button><h1 id="mov-titulo">Movimiento</h1></header>
+  <div class="bloque">
+    <div id="mov-datos"></div>
+    <p id="mov-ticket" class="aviso" hidden></p>
+    <button id="mov-ver-ticket" class="enlace" hidden>Ver el ticket</button>
+    <label>Qué es<select id="mov-tipo"></select></label>
+    <label>Categoría<select id="mov-cat"></select></label>
+    <button id="mov-guardar" class="primario">Guardar</button>
+    <button id="mov-auto" class="enlace" hidden>Volver a clasificar automáticamente</button>
+  </div>
+</section>
+
 <script src="lector.js"></script>
 <script src="vendor/firebase.js"></script>
 <script src="sync.js"></script>
+<script src="bancos.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

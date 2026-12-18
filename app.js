@@ -8,6 +8,9 @@ const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' 
 
 const S = {
   tickets: [],
+  movs: [],           // movimientos bancarios importados (cuenta y tarjeta)
+  items: [],          // gasto unificado: tickets + movimientos que no tienen ticket (ver bancos.js)
+  canal: '',          // '' = todo, 'tarjeta' o 'cuenta'
   cats: [],
   cards: [],
   month: null,        // 'YYYY-MM' o null = todos
@@ -74,12 +77,13 @@ const done = (t) => new Promise((res, rej) => { t.oncomplete = () => res(); t.on
 
 function abrirDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('tickets-tarjeta', 1);
+    const r = indexedDB.open('tickets-tarjeta', 2);
     r.onupgradeneeded = () => {
       const d = r.result;
-      d.createObjectStore('tickets', { keyPath: 'id' });
-      d.createObjectStore('fotos', { keyPath: 'id' });
-      d.createObjectStore('meta', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('tickets')) d.createObjectStore('tickets', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('fotos')) d.createObjectStore('fotos', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('movs')) d.createObjectStore('movs', { keyPath: 'id' });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -87,9 +91,10 @@ function abrirDB() {
 }
 
 async function cargarTodo() {
-  const t = db.transaction(['tickets', 'meta'], 'readonly');
-  const [tickets, metas] = await Promise.all([req(t.objectStore('tickets').getAll()), req(t.objectStore('meta').getAll())]);
+  const t = db.transaction(['tickets', 'meta', 'movs'], 'readonly');
+  const [tickets, metas, movs] = await Promise.all([req(t.objectStore('tickets').getAll()), req(t.objectStore('meta').getAll()), req(t.objectStore('movs').getAll())]);
   S.tickets = tickets;
+  S.movs = movs;
   invalidarCopia();
   S.meta = {};
   metas.forEach((m) => { S.meta[m.k] = m.v; });
@@ -97,9 +102,10 @@ async function cargarTodo() {
   S.cards = Array.isArray(S.meta.tarjetas) && S.meta.tarjetas.length ? S.meta.tarjetas : DEF_CARDS.slice();
   const pr = S.meta.presupuesto || {};
   S.pres = { total: Number.isInteger(pr.total) && pr.total > 0 ? pr.total : null, cats: pr.cats && typeof pr.cats === 'object' ? pr.cats : {} };
+  S.items = construirItems();
 }
 
-const SYNC_META = ['categorias', 'tarjetas', 'presupuesto'];
+const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas'];
 // Anota cuándo se cambió cada ajuste, para que la sincronización sepa cuál es el más reciente.
 const modAjustes = (...ks) => { const m = { ...(S.meta.metaMod || {}) }; const ahora = new Date().toISOString(); ks.forEach((k) => { m[k] = ahora; }); return m; };
 const avisarSync = () => { if (window.Sync) Sync.cambio(); };
@@ -135,56 +141,66 @@ window.addEventListener('popstate', () => {
   if (v === 'form') mostrar('vista-form');
   else if (v === 'ajustes') mostrar('vista-ajustes');
   else if (v === 'resumen') mostrar('vista-resumen');
+  else if (v === 'movs') { mostrar('vista-movs'); renderMovs(); }
+  else if (v === 'import') mostrar('vista-import');
+  else if (v === 'mov') mostrar('vista-mov');
   else { mostrar('vista-lista'); renderLista(); }
 });
 
 /* ---------- listado ---------- */
 function filtrados() {
   const q = norm(S.q);
-  return S.tickets.filter((t) =>
+  return S.items.filter((t) =>
     (!S.month || t.fecha.startsWith(S.month)) &&
+    (!S.canal || t.canal === S.canal) &&
     (!S.fCat || t.categoria === S.fCat) &&
     (!S.fCard || t.tarjeta === S.fCard) &&
     (!q || norm(t.comercio).includes(q) || norm(t.nota).includes(q))
   ).sort((a, b) => (b.fecha.localeCompare(a.fecha)) || ((b.creado || '').localeCompare(a.creado || '')));
 }
 
-function opcionesFiltro(sel, primera, lista, actual) {
-  sel.innerHTML = `<option value="">${esc(primera)}</option>` + lista.map((x) => `<option value="${esc(x)}">${esc(x || 'Sin categoría')}</option>`).join('');
-  sel.value = lista.includes(actual) ? actual : '';
-  return sel.value;
-}
 
-function renderFiltros() {
-  const cats = [...new Set([...S.cats, ...S.tickets.map((t) => t.categoria)])];
-  if (S.tickets.some((t) => !t.categoria) && !cats.includes('')) cats.push('');
-  const cards = [...new Set([...S.cards, ...S.tickets.map((t) => t.tarjeta).filter(Boolean)])];
-  S.fCat = opcionesFiltro($('f-categoria'), 'Todas las categorías', cats, S.fCat);
-  S.fCard = opcionesFiltro($('f-tarjeta'), 'Todas las tarjetas', cards, S.fCard);
+
+/* Barras de gasto por categoría (pantalla principal y gráficos ampliados). */
+function htmlCategorias(lista, total, conPres) {
+  const por = new Map();
+  lista.forEach((t) => por.set(t.categoria, (por.get(t.categoria) || 0) + t.cents));
+  if (conPres) Object.keys(S.pres.cats).forEach((c) => { if (!por.has(c)) por.set(c, 0); });
+  const filas = [...por.entries()].sort((a, b) => b[1] - a[1]);
+  if (!filas.length) return '<p class="nota-grafico">No hay gastos en este periodo.</p>';
+  const max = Math.max(1, ...filas.map((f) => f[1]));
+  return filas.map(([c, v]) => {
+    const lim = conPres ? S.pres.cats[c] : null;
+    const est = lim ? estadoPres(v, lim) : '';
+    const pr = lim ? `<div class="cat-pres ${est === 'superado' ? 'mal' : est ? 'med' : ''}">Límite ${fmt(lim)} · ${Math.round(v / lim * 100)} %${est === 'superado' ? ' · superado' : ''}</div>` : '';
+    return `<div class="cat-fila"><div class="cat-top"><span>${icono(c)} ${esc(c || 'Sin categoría')}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div>` +
+           `<div class="rail"><i class="${est}" style="width:${v ? Math.max(3, Math.round(v / max * 100)) : 0}%"></i></div>${pr}</div>`;
+  }).join('');
 }
 
 function renderLista() {
-  renderFiltros();
   // mes
   if (S.month) {
     const [y, m] = S.month.split('-').map(Number);
     $('mes-label').textContent = cap(new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }));
   } else $('mes-label').textContent = 'Todos los meses';
 
+  if (!S.movs.length) S.canal = '';
+  $('canal-tabs').hidden = !S.movs.length;
+  document.querySelectorAll('#canal-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.canal === S.canal)));
   const lista = filtrados();
   const total = lista.reduce((s, t) => s + t.cents, 0);
   $('total-importe').textContent = fmt(total);
-  $('total-n').textContent = `${lista.length} ticket${lista.length === 1 ? '' : 's'}`;
+  const hayMov = S.movs.length > 0;
+  $('total-n').textContent = hayMov ? `${lista.length} gasto${lista.length === 1 ? '' : 's'}` : `${lista.length} ticket${lista.length === 1 ? '' : 's'}`;
   renderPresLinea();
 
-  // desglose por categoría
-  const por = new Map();
-  lista.forEach((t) => por.set(t.categoria, (por.get(t.categoria) || 0) + t.cents));
-  const orden = [...por.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const max = orden.length ? orden[0][1] : 1;
-  $('desglose').innerHTML = orden.length > 1 || (orden.length === 1 && lista.length) ? orden.map(([c, v]) =>
-    `<div class="barra-cat"><span>${icono(c)} ${esc(c || 'Sin categoría')}</span><span>${fmt(v)}</span><div class="rail"><i style="width:${Math.max(3, Math.round(v / max * 100))}%"></i></div></div>`
-  ).join('') : '';
+  // gráfico de gasto por categoría
+  const conPres = !!S.month && Object.keys(S.pres.cats).length > 0;
+  $('home-grafico').hidden = !lista.length;
+  $('desglose').innerHTML = lista.length ? htmlCategorias(lista, total, conPres) : '';
+  $('lista-titulo').hidden = !lista.length;
+  $('lista-titulo').textContent = hayMov ? 'Gastos' : 'Tickets';
 
   // lista agrupada por día
   const cont = $('lista');
@@ -197,7 +213,8 @@ function renderLista() {
       html += `<div class="dia">${esc(cap(d.toLocaleDateString('es-ES', opts)))}</div>`;
     }
     const meta = [t.categoria || 'Sin categoría', t.tarjeta, t.nota].filter(Boolean).join(' · ');
-    html += `<button class="tk" data-id="${esc(t.id)}"><span class="ic">${icono(t.categoria)}</span><span class="com">${esc(t.comercio)}${t.tieneFoto ? ' 📷' : ''}</span><span class="imp">${fmt(t.cents)}</span><span class="meta">${esc(meta)}</span></button>`;
+    const lbl = t.tipo === 'mov' && t.canal === 'tarjeta' ? ' <small class="etq">sin ticket</small>' : '';
+    html += `<button class="tk" data-id="${esc(t.id)}" data-tipo="${t.tipo}"><span class="ic">${icono(t.categoria)}</span><span class="com">${esc(t.comercio)}${t.tieneFoto ? ' 📷' : ''}${lbl}</span><span class="imp">${fmt(t.cents)}</span><span class="meta">${esc(meta)}</span></button>`;
   }
   cont.innerHTML = html;
   $('vacio').hidden = lista.length > 0;
@@ -341,10 +358,13 @@ function pintarTarjetas(sel) {
   $('f-tarjeta-sel').value = sel && lista.includes(sel) ? sel : lista[0];
 }
 
-function pintarComercios() {
+function pintarSugerencias() {
+  const q = norm($('f-comercio').value);
   const n = new Map();
   S.tickets.forEach((t) => n.set(t.comercio, (n.get(t.comercio) || 0) + 1));
-  $('lista-comercios').innerHTML = [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([c]) => `<option value="${esc(c)}">`).join('');
+  let lista = [...n.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  if (q) lista = lista.filter((c) => norm(c).includes(q) && norm(c) !== q).sort((a, b) => (norm(b).startsWith(q) ? 1 : 0) - (norm(a).startsWith(q) ? 1 : 0));
+  $('sug-comercios').innerHTML = lista.slice(0, 6).map((c) => `<button type="button" class="chip peq" data-c="${esc(c)}">${esc(c)}</button>`).join('');
 }
 
 async function abrirForm(id) {
@@ -361,7 +381,7 @@ async function abrirForm(id) {
   S.cat = t ? t.categoria : '';
   pintarChips();
   pintarTarjetas(t ? t.tarjeta : S.meta.ultimaTarjeta);
-  pintarComercios();
+  pintarSugerencias();
   if (t && t.tieneFoto) {
     try { const r = await req(db.transaction('fotos').objectStore('fotos').get(t.id)); S.fotoBlob = r ? r.blob : null; } catch (_) { /* sin foto */ }
   }
@@ -417,6 +437,7 @@ async function guardar(ev) {
     return;
   }
   await cargarTodo();
+  if (S.movs.length) await conciliar();
   avisarSync();
   if (S.month && !fecha.startsWith(S.month)) S.month = fecha.slice(0, 7);
   const avisos = avisosPresupuesto(tk, previo);
@@ -435,6 +456,7 @@ async function eliminar() {
   t.objectStore('meta').put({ k: 'borrados', v: { ...(S.meta.borrados || {}), [S.editing]: new Date().toISOString() } });
   await done(t);
   await cargarTodo();
+  if (S.movs.length) await conciliar();
   avisarSync();
   toast('Ticket eliminado');
   cerrarVista();
@@ -453,15 +475,15 @@ function cerrarVisor() { $('visor').hidden = true; }
 const aDataURL = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 
 async function construirCopia() {
-  const t = db.transaction(['tickets', 'fotos'], 'readonly');
-  const [tickets, fotos] = await Promise.all([req(t.objectStore('tickets').getAll()), req(t.objectStore('fotos').getAll())]);
+  const t = db.transaction(['tickets', 'fotos', 'movs'], 'readonly');
+  const [tickets, fotos, movs] = await Promise.all([req(t.objectStore('tickets').getAll()), req(t.objectStore('fotos').getAll()), req(t.objectStore('movs').getAll())]);
   const mapa = new Map(fotos.map((f) => [f.id, f.blob]));
   const salida = [];
   for (const tk of tickets) {
     const blob = mapa.get(tk.id);
     salida.push({ ...tk, foto: blob ? await aDataURL(blob) : null });
   }
-  const data = { app: 'tickets-tarjeta', version: 1, exportado: new Date().toISOString(), ajustes: { categorias: S.cats, tarjetas: S.cards, presupuesto: S.pres }, tickets: salida };
+  const data = { app: 'tickets-tarjeta', version: 1, exportado: new Date().toISOString(), ajustes: { categorias: S.cats, tarjetas: S.cards, presupuesto: S.pres, cuentas: S.meta.cuentas || [] }, tickets: salida, movimientos: movs };
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
 const nombreCopia = () => `tickets-copia-${hoy()}.json`;
@@ -535,11 +557,15 @@ async function importar(input) {
         }, blob
       });
     }
+    const idsMov = new Set(S.movs.map((m) => m.id));
+    const movsNuevos = (Array.isArray(data.movimientos) ? data.movimientos : []).filter((m) => m && m.id && !idsMov.has(m.id) && /^\d{4}-\d{2}-\d{2}$/.test(m.fecha || '') && Number.isInteger(m.cents));
     const aj = data.ajustes || {};
     const cats = [...new Set([...S.cats, ...(Array.isArray(aj.categorias) ? aj.categorias.map(String) : [])])];
     const cards = [...new Set([...S.cards, ...(Array.isArray(aj.tarjetas) ? aj.tarjetas.map(String) : [])])];
     let importaPres = false;
-    const t = db.transaction(['tickets', 'fotos', 'meta'], 'readwrite');
+    const t = db.transaction(['tickets', 'fotos', 'meta', 'movs'], 'readwrite');
+    movsNuevos.forEach((m) => t.objectStore('movs').put({ ...m, modificado: m.modificado || m.creado || new Date().toISOString() }));
+    if (Array.isArray(aj.cuentas) && aj.cuentas.length) t.objectStore('meta').put({ k: 'cuentas', v: [...new Set([...(S.meta.cuentas || []), ...aj.cuentas.map(String)])] });
     for (const { tk, blob } of nuevos) {
       t.objectStore('tickets').put(tk);
       if (blob) t.objectStore('fotos').put({ id: tk.id, blob, fotoV: tk.fotoV });
@@ -559,9 +585,10 @@ async function importar(input) {
     t.objectStore('meta').put({ k: 'syncPush', v: '' });
     await done(t);
     await cargarTodo();
+    if (movsNuevos.length) await conciliar();
     avisarSync();
     pintarAjustes(); renderLista();
-    toast(`Restaurados ${nuevos.length} ticket${nuevos.length === 1 ? '' : 's'}`, 3500);
+    toast(`Restaurados ${nuevos.length} ticket${nuevos.length === 1 ? '' : 's'}${movsNuevos.length ? ' y ' + movsNuevos.length + ' movimientos' : ''}`, 3500);
   } catch (e) { toast('No se pudo restaurar: ' + e.message, 5000); }
 }
 
@@ -610,13 +637,14 @@ async function guardarAjustes() {
 
 /* ---------- presupuesto ---------- */
 const sumaCents = (arr) => arr.reduce((a, t) => a + t.cents, 0);
-const gastoMes = (ym, cat) => sumaCents(S.tickets.filter((t) => t.fecha.startsWith(ym) && (cat === undefined || t.categoria === cat)));
+const gastoMes = (ym, cat) => sumaCents(S.items.filter((t) => t.fecha.startsWith(ym) && (cat === undefined || t.categoria === cat)));
 const estadoPres = (gastado, limite) => (gastado > limite ? 'superado' : gastado >= limite * 0.8 ? 'aviso-80' : '');
 
 function renderPresLinea() {
   const box = $('pres-linea');
   const total = S.pres.total;
-  if (!S.month || !total) { box.hidden = true; return; }
+  $('pres-definir').hidden = !S.month || !!total || !!S.canal;
+  if (!S.month || !total || S.canal) { box.hidden = true; return; }
   const gastado = gastoMes(S.month);
   const pct = Math.round(gastado / total * 100);
   const rest = total - gastado;
@@ -710,19 +738,50 @@ function svgMeses(meses, datos, sel, limite) {
   return o + '</svg>';
 }
 
+function svgAcumulado(tk, ym, limite) {
+  const [y, m] = ym.split('-').map(Number);
+  const dias = new Date(y, m, 0).getDate();
+  const ult = ym === mesActual() ? new Date().getDate() : dias;
+  const serie = (k, tope) => {
+    const a = Array(dias + 1).fill(0);
+    tk.filter((t) => t.fecha.startsWith(k)).forEach((t) => { const d = Number(t.fecha.slice(8, 10)); if (d <= dias) a[d] += t.cents; });
+    const o = [0]; let s = 0;
+    for (let d = 1; d <= tope; d++) { s += a[d]; o.push(s); }
+    return o;
+  };
+  const act = serie(ym, ult), prev = serie(ymSumar(ym, -1), dias);
+  const max = Math.max(1, act[act.length - 1], prev[prev.length - 1], limite || 0);
+  const W = 360, H = 190, pl = 34, pr = 8, pt = 10, pb = 24;
+  const X = (d) => pl + (W - pl - pr) * ((d - 1) / Math.max(1, dias - 1));
+  const Y = (v) => pt + (H - pt - pb) * (1 - v / max);
+  const path = (arr) => arr.slice(1).map((v, i) => `${i ? 'L' : 'M'}${X(i + 1).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
+  let o = `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gasto acumulado del mes">`;
+  for (let i = 0; i <= 3; i++) {
+    const v = max * i / 3, yy = Y(v).toFixed(1);
+    o += `<line class="rej" x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}"/><text x="${pl - 4}" y="${(Number(yy) + 3).toFixed(1)}" text-anchor="end">${corto(v)}</text>`;
+  }
+  [1, 8, 15, 22, dias].forEach((d) => { o += `<text x="${X(d).toFixed(1)}" y="${H - 8}" text-anchor="middle">${d}</text>`; });
+  if (limite) o += `<line class="lim" x1="${pl}" x2="${W - pr}" y1="${Y(limite).toFixed(1)}" y2="${Y(limite).toFixed(1)}"/>`;
+  o += `<path class="lin-prev" d="${path(prev)}"/>`;
+  o += `<path class="lin-act" d="${path(act)}"/>`;
+  if (act.length > 1) o += `<circle cx="${X(act.length - 1).toFixed(1)}" cy="${Y(act[act.length - 1]).toFixed(1)}" r="3.5" fill="var(--acc)"/>`;
+  return o + '</svg>';
+}
+
 function renderResumen() {
   const act = mesActual();
   if (!R.mes) R.mes = act;
   $('res-label').textContent = mesLargo(R.mes);
   $('res-sig').disabled = R.mes >= act;
   $('res-sig').style.opacity = R.mes >= act ? 0.3 : 1;
-  const cards = [...new Set([...S.cards, ...S.tickets.map((t) => t.tarjeta).filter(Boolean)])];
+  const nombres = [...new Set([...S.cards, ...S.items.map((t) => t.tarjeta).filter(Boolean)])];
   const sel = $('res-tarjeta');
-  sel.innerHTML = '<option value="">Todas las tarjetas</option>' + cards.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  if (!cards.includes(R.tarjeta)) R.tarjeta = '';
+  const grupos = S.movs.length ? '<option value="@tarjeta">Solo tarjetas</option><option value="@cuenta">Solo cuenta</option>' : '';
+  sel.innerHTML = '<option value="">Todo</option>' + grupos + nombres.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if (R.tarjeta && !nombres.includes(R.tarjeta) && !(S.movs.length && R.tarjeta.startsWith('@'))) R.tarjeta = '';
   sel.value = R.tarjeta;
 
-  const tk = S.tickets.filter((t) => !R.tarjeta || t.tarjeta === R.tarjeta);
+  const tk = S.items.filter((t) => !R.tarjeta || (R.tarjeta === '@tarjeta' ? t.canal === 'tarjeta' : R.tarjeta === '@cuenta' ? t.canal === 'cuenta' : t.tarjeta === R.tarjeta));
   const delMes = tk.filter((t) => t.fecha.startsWith(R.mes));
   const total = sumaCents(delMes);
   const prev = sumaCents(tk.filter((t) => t.fecha.startsWith(ymSumar(R.mes, -1))));
@@ -735,8 +794,16 @@ function renderResumen() {
     const p = Math.round((total - prev) / prev * 100);
     delta = `<small class="${p > 0 ? 'sube' : p < 0 ? 'baja' : ''}">${p > 0 ? '+' : ''}${p} % frente a ${esc(mesCorto(ymSumar(R.mes, -1)))} (${fmt(prev)})</small>`;
   }
-  h += `<div class="seccion"><div class="kpis"><div class="kpi"><span>${fmt(total)}</span><small>gastado en el mes</small></div>` +
-       `<div class="kpi"><span>${delMes.length}</span><small>ticket${delMes.length === 1 ? '' : 's'}${delMes.length ? ' · media ' + fmt(Math.round(total / delMes.length)) : ''}</small></div></div>${delta}</div>`;
+  const diasMes = new Date(yy, mm, 0).getDate();
+  const diasTrans = R.mes === act ? new Date().getDate() : diasMes;
+  const mayor = delMes.reduce((a, t) => (t.cents > (a ? a.cents : 0) ? t : a), null);
+  const kpi = (v, l) => `<div class="kpi"><span>${v}</span><small>${l}</small></div>`;
+  h += `<div class="seccion"><div class="kpis">` +
+       kpi(fmt(total), 'gastado en el mes') + kpi(String(delMes.length), S.movs.length ? (delMes.length === 1 ? 'gasto' : 'gastos') : (delMes.length === 1 ? 'ticket' : 'tickets')) +
+       kpi(delMes.length ? fmt(Math.round(total / delMes.length)) : '—', S.movs.length ? 'media por gasto' : 'media por ticket') +
+       kpi(delMes.length ? fmt(Math.round(total / diasTrans)) : '—', 'media por día') +
+       `</div>${delta}` +
+       (mayor ? `<p class="nota-grafico">Gasto más alto: <b>${fmt(mayor.cents)}</b> en ${esc(mayor.comercio)} (${mayor.fecha.slice(8)}/${mayor.fecha.slice(5, 7)}).</p>` : '') + `</div>`;
 
   // 2) presupuesto del mes (siempre sobre todas las tarjetas)
   const hayPres = !R.tarjeta && (S.pres.total || Object.keys(S.pres.cats).length);
@@ -755,6 +822,12 @@ function renderResumen() {
          `</div><div class="rail"><i class="${estadoPres(g, lim)}" style="width:${Math.min(100, pct)}%"></i></div>${extra}</div>`;
   }
 
+  // 2b) evolución dentro del mes, comparada con el anterior
+  if (delMes.length) {
+    h += `<div class="seccion"><h2>Evolución en el mes</h2>${svgAcumulado(tk, R.mes, !R.tarjeta ? S.pres.total : null)}` +
+         `<p class="nota-grafico">Gasto acumulado día a día. Línea verde: ${esc(mesLargo(R.mes))}; gris discontinua: ${esc(mesLargo(ymSumar(R.mes, -1)))}${hayPres && S.pres.total ? '; roja discontinua: presupuesto' : ''}.</p></div>`;
+  }
+
   // 3) gráfico de los últimos 12 meses
   const meses = ventana12(R.mes);
   const datos = meses.map((ym) => sumaCents(tk.filter((t) => t.fecha.startsWith(ym))));
@@ -762,30 +835,48 @@ function renderResumen() {
        `<p class="nota-grafico">Toca una barra para ver ese mes. Importes en €.${hayPres && S.pres.total ? ` Línea discontinua: presupuesto de ${fmt(S.pres.total)}; en rojo, los meses que lo superan.` : ''}</p></div>`;
 
   // 4) gasto por categoría
-  const por = new Map();
-  delMes.forEach((t) => por.set(t.categoria, (por.get(t.categoria) || 0) + t.cents));
-  if (hayPres) Object.keys(S.pres.cats).forEach((c) => { if (!por.has(c)) por.set(c, 0); });
-  const filas = [...por.entries()].sort((a, b) => b[1] - a[1]);
-  h += '<div class="seccion"><h2>Gasto por categoría</h2>';
-  if (!filas.length) h += '<p class="nota-grafico">No hay gastos en este mes.</p>';
-  else {
-    const max = Math.max(1, ...filas.map((f) => f[1]));
-    h += filas.map(([c, v]) => {
-      const lim = hayPres ? S.pres.cats[c] : null;
-      const est = lim ? estadoPres(v, lim) : '';
-      const pr = lim ? `<div class="cat-pres ${est === 'superado' ? 'mal' : est ? 'med' : ''}">Límite ${fmt(lim)} · ${Math.round(v / lim * 100)} %${est === 'superado' ? ' · superado' : ''}</div>` : '';
-      return `<div class="cat-fila"><div class="cat-top"><span>${icono(c)} ${esc(c || 'Sin categoría')}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div>` +
-             `<div class="rail"><i class="${est}" style="width:${v ? Math.max(3, Math.round(v / max * 100)) : 0}%"></i></div>${pr}</div>`;
-    }).join('');
+  h += `<div class="seccion"><h2>Gasto por categoría</h2>${htmlCategorias(delMes, total, hayPres)}</div>`;
+
+  // 5) comercios donde más se gasta
+  if (delMes.length) {
+    const pc = new Map();
+    delMes.forEach((t) => { const k = norm(t.comercio); const x = pc.get(k) || { n: t.comercio, v: 0, c: 0 }; x.v += t.cents; x.c++; pc.set(k, x); });
+    const top = [...pc.values()].sort((a, b) => b.v - a.v).slice(0, 5);
+    const mx = Math.max(1, top[0].v);
+    h += `<div class="seccion"><h2>Dónde más se gasta</h2>` + top.map((x) =>
+      `<div class="cat-fila"><div class="cat-top"><span>${esc(x.n)}</span><span>${fmt(x.v)} · ${x.c} gasto${x.c === 1 ? '' : 's'}</span></div><div class="rail"><i style="width:${Math.max(3, Math.round(x.v / mx * 100))}%"></i></div></div>`).join('') + `</div>`;
   }
-  h += '</div>';
+
+  // 6) reparto por tarjeta (si hay más de una con gasto)
+  if (!R.tarjeta) {
+    const pt = new Map();
+    delMes.forEach((t) => pt.set(t.tarjeta || 'Sin tarjeta', (pt.get(t.tarjeta || 'Sin tarjeta') || 0) + t.cents));
+    if (pt.size > 1) {
+      const fl = [...pt.entries()].sort((a, b) => b[1] - a[1]);
+      const mx = Math.max(1, fl[0][1]);
+      h += `<div class="seccion"><h2>Por tarjeta</h2>` + fl.map(([c, v]) =>
+        `<div class="cat-fila"><div class="cat-top"><span>${esc(c)}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div><div class="rail"><i style="width:${Math.max(3, Math.round(v / mx * 100))}%"></i></div></div>`).join('') + `</div>`;
+    }
+  }
+
+  // 7) por día de la semana
+  if (delMes.length) {
+    const sem = Array(7).fill(0);
+    delMes.forEach((t) => { sem[(new Date(t.fecha + 'T00:00:00').getDay() + 6) % 7] += t.cents; });
+    const mx = Math.max(1, ...sem);
+    const dn = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+    h += `<div class="seccion"><h2>Por día de la semana</h2><div class="semana">` + sem.map((v, i) =>
+      `<div class="sem-col${v === mx && v > 0 ? ' max' : ''}"><div class="cuerpo"><i style="height:${v ? Math.max(4, Math.round(v / mx * 100)) : 0}%"></i></div><b>${v ? corto(v) : ''}</b><span>${dn[i]}</span></div>`).join('') +
+      `</div><p class="nota-grafico">Suma de lo gastado cada día de la semana en el mes. En naranja, el día con más gasto.</p></div>`;
+  }
   $('resumen-contenido').innerHTML = h;
 }
 
 /* ---------- eventos ---------- */
 function enlazar() {
   $('fab').onclick = () => abrirForm(null);
-  $('lista').onclick = (e) => { const b = e.target.closest('.tk'); if (b) abrirForm(b.dataset.id); };
+  $('lista').onclick = (e) => { const b = e.target.closest('.tk'); if (!b) return; if (b.dataset.tipo === 'mov') abrirMov(b.dataset.id); else abrirForm(b.dataset.id); };
+  $('canal-tabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.canal = b.dataset.canal; renderLista(); };
   $('form-cerrar').onclick = cerrarVista;
   $('form').onsubmit = guardar;
   $('form-guardar-top').onclick = () => guardar();
@@ -801,7 +892,8 @@ function enlazar() {
   $('visor-cerrar').onclick = () => history.back();
   $('visor').onclick = (e) => { if (e.target.id === 'visor') history.back(); };
   $('f-comercio').onchange = autocompletar;
-  $('f-comercio').oninput = () => { if ([...$('lista-comercios').options].some((o) => o.value === $('f-comercio').value)) autocompletar(); };
+  $('f-comercio').oninput = () => { pintarSugerencias(); if (S.tickets.some((t) => norm(t.comercio) === norm($('f-comercio').value))) autocompletar(); };
+  $('sug-comercios').onclick = (e) => { const b = e.target.closest('.chip'); if (!b) return; $('f-comercio').value = b.dataset.c; pintarSugerencias(); autocompletar(); };
   $('f-tarjeta-sel').onchange = () => { S.tarjetaTocada = true; };
   $('chips').onclick = (e) => {
     const b = e.target.closest('.chip'); if (!b) return;
@@ -812,10 +904,8 @@ function enlazar() {
   $('mes-ant').onclick = () => cambiarMes(-1);
   $('mes-sig').onclick = () => cambiarMes(1);
   $('mes-label').onclick = () => { S.month = S.month ? null : mesActual(); renderLista(); };
-  $('f-buscar').oninput = (e) => { S.q = e.target.value; renderLista(); };
-  $('f-categoria').onchange = (e) => { S.fCat = e.target.value; renderLista(); };
-  $('f-tarjeta').onchange = (e) => { S.fCard = e.target.value; renderLista(); };
 
+  $('pres-definir').onclick = async () => { await pintarAjustes(); abrirVista('ajustes', 'vista-ajustes'); setTimeout(() => { $('pres-total').scrollIntoView({ block: 'center' }); $('pres-total').focus(); }, 80); };
   $('btn-ajustes').onclick = async () => { await pintarAjustes(); abrirVista('ajustes', 'vista-ajustes'); };
   $('aviso-ir').onclick = $('btn-ajustes').onclick;
   $('ajustes-cerrar').onclick = cerrarVista;
@@ -825,6 +915,7 @@ function enlazar() {
   $('btn-csv').onclick = () => (S.tickets.length ? csv() : toast('No hay tickets que exportar'));
   $('btn-guardar-ajustes').onclick = guardarAjustes;
   $('btn-guardar-pres').onclick = guardarPresupuesto;
+  enlazarBancos();
   $('btn-resumen').onclick = () => { R.mes = S.month || mesActual(); abrirVista('resumen', 'vista-resumen'); renderResumen(); };
   $('resumen-cerrar').onclick = cerrarVista;
   $('res-ant').onclick = () => { R.mes = ymSumar(R.mes, -1); renderResumen(); };

@@ -12,7 +12,7 @@ const FB_CONFIG = {
   appId: '1:186731706871:web:d03d550ac7a549b7cc16f2'
 };
 const CORREO_PERMITIDO = 'xemabn@gmail.com';
-const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto'];
+const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas'];
 const FOTO_MAX = 900 * 1024; // un documento de Firestore admite 1 MiB
 
 /* ---------- adaptador sobre Firebase (se puede sustituir en pruebas) ---------- */
@@ -124,7 +124,8 @@ const Sync = (() => {
   async function refrescarPantalla() {
     await cargarTodo();
     const vis = (id) => { const e = document.getElementById(id); return e && !e.hidden; };
-    if (vis('vista-lista')) { renderFiltros(); renderLista(); }
+    if (vis('vista-lista')) renderLista();
+    if (vis('vista-movs')) renderMovs();
     if (vis('vista-resumen')) renderResumen();
     if (vis('vista-ajustes')) pintarAjustes();
   }
@@ -168,7 +169,32 @@ const Sync = (() => {
     ta.objectStore('meta').put({ k: 'syncPull', v: maxSync });
     await done(ta);
     await cargarTodo();
+    cambios += await bajarMovs();
     return cambios;
+  }
+
+  // Movimientos del banco (se actualizan, no se borran: lo que sobra se marca como «ignorar»)
+  const okMov = (r) => r && typeof r.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha || '') && Number.isInteger(r.cents) && typeof r.modificado === 'string' && (r.origen === 'cuenta' || r.origen === 'tarjeta');
+  async function bajarMovs() {
+    const desde = Math.max(0, (Number(S.meta.syncPullM) || 0) - 2000);
+    const remotos = await conTiempo(Nube.traer('movs', desde), 40000);
+    let max = Number(S.meta.syncPullM) || 0;
+    const locales = new Map(S.movs.map((m) => [m.id, m]));
+    const t = db.transaction(['movs', 'meta'], 'readwrite');
+    let n = 0;
+    for (const r of remotos) {
+      if (r._sync > max) max = r._sync;
+      if (!okMov(r)) continue;
+      const l = locales.get(r.id);
+      if (!l || r.modificado > l.modificado) {
+        const { _sync, sync, ...m } = r;
+        t.objectStore('movs').put(m); n++;
+      }
+    }
+    t.objectStore('meta').put({ k: 'syncPullM', v: max });
+    await done(t);
+    if (n) await cargarTodo();
+    return n;
   }
 
   async function bajarFotos() {
@@ -224,13 +250,15 @@ const Sync = (() => {
     const docs = pend.map((tk) => ({ id: tk.id, data: limpio(tk) }));
     borr.forEach(([id, ts]) => docs.push({ id, data: { id, eliminado: true, modificado: ts } }));
     if (docs.length) await conTiempo(Nube.subir('tickets', docs), 60000);
+    const movsPend = S.movs.filter((m) => m.modificado > desde);
+    if (movsPend.length) await conTiempo(Nube.subir('movs', movsPend.map((m) => ({ id: m.id, data: { ...m } }))), 60000);
     // 3) ajustes
     if (ajustes.length) await conTiempo(Nube.subir('ajustes', ajustes.map((k) => ({ id: k, data: { k, v: JSON.stringify(S.meta[k]), modificado: mm[k] } }))), 30000);
 
     const t = db.transaction('meta', 'readwrite');
     metaPut(t, 'syncPush', inicio);
     await done(t);
-    return { subidos: docs.length + ajustes.length, omitidas };
+    return { subidos: docs.length + ajustes.length + movsPend.length, omitidas };
   }
 
   async function sincronizar(manual) {
@@ -247,7 +275,7 @@ const Sync = (() => {
       const t = db.transaction('meta', 'readwrite');
       metaPut(t, 'syncUltima', new Date().toISOString());
       await done(t);
-      if (bajados || fotos) await refrescarPantalla();
+      if (bajados || fotos) { if (S.movs.length) await conciliar(); await refrescarPantalla(); }
       estado('');
       if (r.omitidas) toast(`${r.omitidas} foto(s) son demasiado grandes y no se han subido`, 6000);
       else if (manual) toast(bajados || r.subidos ? `Sincronizado (${bajados} recibidos, ${r.subidos} enviados)` : 'Todo al día');
