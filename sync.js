@@ -154,6 +154,9 @@ const Sync = (() => {
     // ajustes (categorías, tarjetas, presupuesto): son pocos, se leen enteros
     const ajustes = await conTiempo(Nube.traer('ajustes', 0), 30000);
     const mm = { ...(S.meta.metaMod || {}) };
+    // Ajustes guardados antes de existir la sincronización no tienen fecha de cambio: se marcan con una fecha muy
+    // antigua, de modo que se suben si la nube no los tiene y, si otro dispositivo ya los cambió, gana el de la nube.
+    SYNC_KEYS.forEach((k) => { if (S.meta[k] !== undefined && !mm[k]) mm[k] = '1970-01-01T00:00:00.000Z'; });
     const ta = db.transaction('meta', 'readwrite');
     for (const a of ajustes) {
       if (!SYNC_KEYS.includes(a.id) || typeof a.modificado !== 'string' || typeof a.v !== 'string') continue;
