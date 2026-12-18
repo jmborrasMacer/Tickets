@@ -191,3 +191,6 @@ label.archivo { display: flex; cursor: pointer; border-radius: 12px; padding: 12
 .res-lista { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 6px; }
 details summary { cursor: pointer; color: var(--acc); font-weight: 600; margin-bottom: 8px; }
 details label { margin-bottom: 8px; }
+
+.cat-click { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cat-det { margin: 4px 0 12px; padding-left: 6px; border-left: 3px solid var(--sub, #999); display: grid; gap: 2px; }

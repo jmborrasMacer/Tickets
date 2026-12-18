@@ -13,7 +13,7 @@ const FB_CONFIG = {
 };
 const CORREO_PERMITIDO = 'xemabn@gmail.com';
 const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas'];
-const APP_V = 'v15';
+const APP_V = 'v16';
 const FOTO_MAX = 900 * 1024; // un documento de Firestore admite 1 MiB
 
 /* ---------- adaptador sobre Firebase (se puede sustituir en pruebas) ---------- */

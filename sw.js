@@ -1,4 +1,4 @@
-const CACHE = 'tickets-v15';
+const CACHE = 'tickets-v16';
 const ASSETS = [
   './',
   './index.html',

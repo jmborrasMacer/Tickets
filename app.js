@@ -10,6 +10,7 @@ const S = {
   tickets: [],
   movs: [],           // movimientos bancarios importados (cuenta y tarjeta)
   items: [],          // gasto unificado: tickets + movimientos que no tienen ticket (ver bancos.js)
+  catAbierta: null,   // categoría desplegada en el gráfico de la pantalla principal
   canal: '',          // '' = todo, 'tarjeta' o 'cuenta'
   cats: [],
   cards: [],
@@ -162,9 +163,15 @@ function filtrados() {
 
 
 /* Barras de gasto por categoría (pantalla principal y gráficos ampliados). */
-function htmlCategorias(lista, total, conPres) {
+function htmlTk(t) {
+  const meta = [t.categoria || 'Sin categoría', t.tarjeta, t.nota].filter(Boolean).join(' · ');
+  const lbl = t.tipo === 'mov' && t.canal === 'tarjeta' ? ' <small class="etq">sin ticket</small>' : '';
+  return `<button class="tk" data-id="${esc(t.id)}" data-tipo="${t.tipo}"><span class="ic">${icono(t.categoria)}</span><span class="com">${esc(t.comercio)}${t.tieneFoto ? ' 📷' : ''}${lbl}</span><span class="imp">${fmt(t.cents)}</span><span class="meta">${esc(t.fecha.split('-').reverse().join('/') + ' · ' + meta)}</span></button>`;
+}
+
+function htmlCategorias(lista, total, conPres, interactivo) {
   const por = new Map();
-  lista.forEach((t) => por.set(t.categoria, (por.get(t.categoria) || 0) + t.cents));
+  lista.forEach((t) => { const k = t.categoria || ''; por.set(k, (por.get(k) || 0) + t.cents); });
   if (conPres) Object.keys(S.pres.cats).forEach((c) => { if (!por.has(c)) por.set(c, 0); });
   const filas = [...por.entries()].sort((a, b) => b[1] - a[1]);
   if (!filas.length) return '<p class="nota-grafico">No hay gastos en este periodo.</p>';
@@ -173,8 +180,11 @@ function htmlCategorias(lista, total, conPres) {
     const lim = conPres ? S.pres.cats[c] : null;
     const est = lim ? estadoPres(v, lim) : '';
     const pr = lim ? `<div class="cat-pres ${est === 'superado' ? 'mal' : est ? 'med' : ''}">Límite ${fmt(lim)} · ${Math.round(v / lim * 100)} %${est === 'superado' ? ' · superado' : ''}</div>` : '';
-    return `<div class="cat-fila"><div class="cat-top"><span>${icono(c)} ${esc(c || 'Sin categoría')}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div>` +
-           `<div class="rail"><i class="${est}" style="width:${v ? Math.max(3, Math.round(v / max * 100)) : 0}%"></i></div>${pr}</div>`;
+    const abierta = interactivo && S.catAbierta === c;
+    const det = abierta ? '<div class="cat-det">' + lista.filter((t) => (t.categoria || '') === c).sort((a, b) => b.fecha.localeCompare(a.fecha)).map(htmlTk).join('') +
+      `<p class="nota-grafico">Total: <b>${fmt(v)}</b>. Toca un gasto para editarlo.</p></div>` : '';
+    return `<div class="cat-fila${interactivo ? ' cat-click' : ''}"${interactivo ? ` data-cat="${esc(c)}" role="button" aria-expanded="${abierta}"` : ''}><div class="cat-top"><span>${icono(c)} ${esc(c || 'Sin categoría')}${interactivo ? (abierta ? ' ▾' : ' ▸') : ''}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div>` +
+           `<div class="rail"><i class="${est}" style="width:${v ? Math.max(3, Math.round(v / max * 100)) : 0}%"></i></div>${pr}</div>${det}`;
   }).join('');
 }
 
@@ -201,7 +211,7 @@ function renderLista() {
   // gráfico de gasto por categoría
   const conPres = !!S.month && Object.keys(S.pres.cats).length > 0;
   $('home-grafico').hidden = !lista.length;
-  $('desglose').innerHTML = lista.length ? htmlCategorias(lista, total, conPres) : '';
+  $('desglose').innerHTML = lista.length ? htmlCategorias(lista, total, conPres, true) : '';
   $('lista-titulo').hidden = !lista.length;
   $('lista-titulo').textContent = hayMov ? 'Gastos' : 'Tickets';
 
@@ -879,6 +889,13 @@ function renderResumen() {
 function enlazar() {
   $('fab').onclick = () => abrirForm(null);
   $('lista').onclick = (e) => { const b = e.target.closest('.tk'); if (!b) return; if (b.dataset.tipo === 'mov') abrirMov(b.dataset.id); else abrirForm(b.dataset.id); };
+  $('desglose').onclick = (e) => {
+    const tk = e.target.closest('.tk');
+    if (tk) { if (tk.dataset.tipo === 'mov') abrirMov(tk.dataset.id); else abrirForm(tk.dataset.id); return; }
+    const f = e.target.closest('[data-cat]'); if (!f) return;
+    S.catAbierta = S.catAbierta === f.dataset.cat ? null : f.dataset.cat;
+    renderLista();
+  };
   $('canal-tabs').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
     S.canal = b.dataset.canal;
