@@ -75,6 +75,7 @@ const Sync = (() => {
   let temporizador = null;
   let estadoTxt = '';
   let estadoErr = false;
+  let ajustesNube = null;  // fecha de cambio de cada ajuste que hay en la nube (se rellena al bajar)
   let sinRemoto = new Set(); // fotos que no existen en la nube (para no pedirlas en cada vuelta)
 
   const conTiempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('Tiempo de espera agotado'), { code: 'timeout' })), ms))]);
@@ -154,6 +155,8 @@ const Sync = (() => {
 
     // ajustes (categorías, tarjetas, presupuesto): son pocos, se leen enteros
     const ajustes = await conTiempo(Nube.traer('ajustes', 0), 30000);
+    ajustesNube = {};
+    ajustes.forEach((a) => { if (SYNC_KEYS.includes(a.id)) ajustesNube[a.id] = typeof a.modificado === 'string' ? a.modificado : ''; });
     const mm = { ...(S.meta.metaMod || {}) };
     // Ajustes guardados antes de existir la sincronización no tienen fecha de cambio: se marcan con una fecha muy
     // antigua, de modo que se suben si la nube no los tiene y, si otro dispositivo ya los cambió, gana el de la nube.
@@ -223,7 +226,10 @@ const Sync = (() => {
     const pend = S.tickets.filter((t) => t.modificado > desde);
     const borr = Object.entries(S.meta.borrados || {}).filter(([, ts]) => ts > desde);
     const mm = S.meta.metaMod || {};
-    const ajustes = SYNC_KEYS.filter((k) => (mm[k] || '') > desde && S.meta[k] !== undefined);
+    // Un ajuste se sube si la nube no lo tiene o lo tiene más antiguo (así también se recupera un presupuesto que
+    // quedó sin subir en una versión anterior). Sin datos de la nube, vale la regla de «cambiado desde la última subida».
+    const ajustes = SYNC_KEYS.filter((k) => S.meta[k] !== undefined &&
+      (ajustesNube ? (mm[k] || '1970-01-01T00:00:00.000Z') > (ajustesNube[k] ?? '') : (mm[k] || '') > desde));
 
     // 1) fotos (antes que el ticket, para que el otro dispositivo no vea un ticket sin foto)
     const conFoto = pend.filter((tk) => (tk.fotoV || tk.creado) > desde);
@@ -253,7 +259,10 @@ const Sync = (() => {
     const movsPend = S.movs.filter((m) => m.modificado > desde);
     if (movsPend.length) await conTiempo(Nube.subir('movs', movsPend.map((m) => ({ id: m.id, data: { ...m } }))), 60000);
     // 3) ajustes
-    if (ajustes.length) await conTiempo(Nube.subir('ajustes', ajustes.map((k) => ({ id: k, data: { k, v: JSON.stringify(S.meta[k]), modificado: mm[k] } }))), 30000);
+    if (ajustes.length) {
+      await conTiempo(Nube.subir('ajustes', ajustes.map((k) => ({ id: k, data: { k, v: JSON.stringify(S.meta[k]), modificado: mm[k] || '1970-01-01T00:00:00.000Z' } }))), 30000);
+      if (ajustesNube) ajustes.forEach((k) => { ajustesNube[k] = mm[k] || '1970-01-01T00:00:00.000Z'; });
+    }
 
     const t = db.transaction('meta', 'readwrite');
     metaPut(t, 'syncPush', inicio);
