@@ -1,8 +1,8 @@
-const CACHE = 'tickets-v21';
+const CACHE = 'tickets-v22';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=21',
+  './style.css?v=22',
   './app.js',
   './lector.js',
   './sync.js', './bancos.js',
@@ -16,6 +16,8 @@ const ASSETS = [
 const VENDOR = [
   './vendor/firebase.js',
   './vendor/xlsx.js',
+  './vendor/pdf.min.js',
+  './vendor/pdf.worker.min.js',
   './vendor/tesseract.min.js',
   './vendor/worker.min.js',
   './vendor/tesseract-core-simd-lstm.wasm.js',

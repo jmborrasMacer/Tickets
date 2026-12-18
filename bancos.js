@@ -143,8 +143,92 @@ function leerCSVTexto(txt) {
   return filas;
 }
 
+/* ---------- extractos en PDF ---------- */
+// Se lee en el propio navegador con pdf.js (vendor/pdf.min.js y vendor/pdf.worker.min.js): el PDF no sale del dispositivo.
+let _pdfCarga = null;
+function cargarPDFJS() {
+  if (window.pdfjsLib) return Promise.resolve();
+  if (_pdfCarga) return _pdfCarga;
+  _pdfCarga = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'vendor/pdf.min.js';
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'; res(); };
+    sc.onerror = () => { _pdfCarga = null; rej(new Error('No se pudo cargar el lector de PDF (faltan vendor/pdf.min.js y vendor/pdf.worker.min.js en GitHub, o no hay conexión la primera vez).')); };
+    document.head.appendChild(sc);
+  });
+  return _pdfCarga;
+}
+
+const RE_IMP_PDF = /^-?\d{1,3}(?:\.\d{3})*,\d{2}-?$|^-?\d+,\d{2}-?$/;
+
+// paginas: [[{str, x, y, w}]] → filas [[fecha, concepto, importe]] con cabecera, tarjeta y total, como si fuera un Excel.
+function filasDesdePDF(paginas) {
+  const lineas = [];
+  for (const items of paginas) {
+    const filas = [];
+    for (const it of items.filter((i) => String(i.str).trim())) {
+      let l = filas.find((f) => Math.abs(f.y - it.y) <= 2.5);
+      if (!l) { l = { y: it.y, items: [] }; filas.push(l); }
+      l.items.push(it);
+    }
+    filas.sort((a, b) => b.y - a.y);
+    filas.forEach((l) => { l.items.sort((a, b) => a.x - b.x); l.texto = l.items.map((i) => i.str.trim()).join(' ').replace(/\s+/g, ' '); lineas.push(l); });
+  }
+  // columnas Cargos / Abonos (por la posición de la cabecera)
+  let xc = null, xa = null;
+  for (const l of lineas) {
+    const c = l.items.find((i) => /^cargos/i.test(i.str.trim())), a = l.items.find((i) => /^abonos/i.test(i.str.trim()));
+    if (c && a) { xc = c.x + c.w / 2; xa = a.x + a.w / 2; break; }
+  }
+  const medio = xc !== null ? (xc + xa) / 2 : null;
+  const tarjetaTxt = ((lineas.find((l) => /^tarjeta\s*:/i.test(l.texto)) || {}).texto || '').replace(/^tarjeta\s*:\s*/i, '');
+  const movs = [];
+  let u4 = '', total = null;
+  for (const l of lineas) {
+    const its = l.items;
+    const fi = its.findIndex((i) => /^\d{2}\/\d{2}\/\d{4}$/.test(i.str.trim()));
+    if (fi === 0) {
+      // importe: el último elemento con forma de importe
+      let ai = -1;
+      for (let k = its.length - 1; k > 0; k--) if (RE_IMP_PDF.test(its[k].str.trim())) { ai = k; break; }
+      if (ai > 0) {
+        let ini = 1;
+        if (/^\d{4}$/.test(its[1].str.trim()) && ai > 2) { u4 = u4 || its[1].str.trim(); ini = 2; }
+        const concepto = its.slice(ini, ai).map((i) => i.str.trim()).join(' ').replace(/\s+/g, ' ').replace(/,.*$/, '').trim();   // se quita «, LOCALIDAD»
+        const a = its[ai];
+        const v = leerImporte(a.str.trim());
+        const abono = medio !== null ? a.x + a.w / 2 > medio : false;
+        movs.push([its[0].str.trim(), concepto, medio !== null ? (abono ? Math.abs(v) / 100 : -Math.abs(v) / 100) : v / 100]);
+        continue;
+      }
+    }
+    if (/^suma total\b/i.test(l.texto) || /^total (cargos|movimientos)\b/i.test(l.texto)) {
+      const a = [...its].reverse().find((i) => RE_IMP_PDF.test(i.str.trim()));
+      if (a && total === null) total = leerImporte(a.str.trim());
+    }
+  }
+  if (!movs.length) throw new Error('No he encontrado movimientos en el PDF (¿es una imagen escaneada?)');
+  const nombre = titulo(tarjetaTxt.replace(/\b(bca|contactless)\b/gi, '').replace(/\s+/g, ' ').trim()) || 'Tarjeta';
+  const filas = [[`Número de tarjeta: ${nombre}${u4 ? ` (....${u4})` : ''}`, '', ''], ['FECHA', 'COMERCIO/CAJERO', 'IMPORTE']];
+  filas.push(...movs);
+  if (total !== null) filas.push(['Total crédito', '', medio !== null ? -total / 100 : total / 100]);
+  return filas;
+}
+
+async function leerPDFFilas(file) {
+  await cargarPDFJS();
+  const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const paginas = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const tc = await (await pdf.getPage(n)).getTextContent();
+    paginas.push(tc.items.filter((i) => i.str !== undefined).map((i) => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width })));
+  }
+  return filasDesdePDF(paginas);
+}
+
 async function leerArchivoFilas(file) {
   const nombre = file.name.toLowerCase();
+  if (/\.pdf$/.test(nombre) || file.type === 'application/pdf') return leerPDFFilas(file);
   if (/\.(csv|txt)$/.test(nombre)) {
     const buf = await file.arrayBuffer();
     let txt = new TextDecoder('utf-8').decode(buf);

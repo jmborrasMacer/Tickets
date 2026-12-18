@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 
@@ -233,11 +233,11 @@
 <section id="vista-import" class="vista" hidden>
   <header class="barra"><button id="import-cerrar" class="icono" aria-label="Volver">←</button><h1>Subir movimientos</h1></header>
   <div class="bloque">
-    <p class="nota">Sube el extracto en Excel o CSV tal como lo descargas del banco. Si subes el mismo periodo dos veces, no se duplica nada.</p>
+    <p class="nota">Sube el extracto en Excel, CSV o PDF tal como lo descargas del banco. Si subes el mismo periodo dos veces, no se duplica nada.</p>
     <div id="imp-tipo" class="seg"><button data-t="cuenta" aria-pressed="true">🏦 Cuenta corriente</button><button data-t="tarjeta" aria-pressed="false">💳 Tarjeta</button></div>
     <label>Nombre<select id="imp-nombre"></select></label>
     <input id="imp-nuevo" type="text" hidden>
-    <label class="archivo primario">Elegir archivo o varios a la vez (.xlsx, .xls, .csv)<input id="imp-archivo" type="file" multiple accept=".xlsx,.xls,.csv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+    <label class="archivo primario">Elegir archivo o varios a la vez (.xlsx, .xls, .csv, .pdf)<input id="imp-archivo" type="file" multiple accept=".xlsx,.xls,.csv,.txt,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
     <p id="imp-info" class="nota"></p>
   </div>
   <div id="imp-previa" class="bloque" hidden>
