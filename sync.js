@@ -326,8 +326,10 @@ const Sync = (() => {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible' || !usuario) return;
       const u = S.meta.syncUltima ? Date.parse(S.meta.syncUltima) : 0;
-      if (Date.now() - u > 60000) sincronizar(false);
+      if (Date.now() - u > 15000) sincronizar(false);
     });
+    // con la app abierta, mira cada 2 minutos si el otro dispositivo ha subido algo
+    setInterval(() => { if (document.visibilityState === 'visible' && usuario) sincronizar(false); }, 120000);
     const b = (id, fn) => { const e = document.getElementById(id); if (e) e.addEventListener('click', fn); };
     b('btn-sync-entrar', entrar);
     b('btn-sync-ahora', () => sincronizar(true));
