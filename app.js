@@ -524,7 +524,7 @@ async function construirCopia() {
     const blob = mapa.get(tk.id);
     salida.push({ ...tk, foto: blob ? await aDataURL(blob) : null });
   }
-  const data = { app: 'tickets-tarjeta', version: 1, exportado: new Date().toISOString(), ajustes: { categorias: S.cats, tarjetas: S.cards, presupuesto: S.pres, cuentas: S.meta.cuentas || [] }, tickets: salida, movimientos: movs };
+  const data = { app: 'tickets-tarjeta', version: 1, exportado: new Date().toISOString(), ajustes: { categorias: S.cats, tarjetas: S.cards, presupuesto: S.pres, cuentas: S.meta.cuentas || [], reglas: S.meta.reglas || {} }, tickets: salida, movimientos: movs };
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
 const nombreCopia = () => `tickets-copia-${hoy()}.json`;
@@ -598,6 +598,9 @@ async function importar(input) {
         }, blob
       });
     }
+    // Lo restaurado después de un «borrar y empezar de nuevo» debe contar como nuevo, para que la sincronización no lo descarte.
+    const ahoraR = new Date().toISOString();
+    for (const x of nuevos) if (window.Sync && Sync.cubierto('ticket', x.tk)) { x.tk.creado = ahoraR; x.tk.modificado = ahoraR; }
     const idsMov = new Set(S.movs.map((m) => m.id));
     const movsNuevos = (Array.isArray(data.movimientos) ? data.movimientos : []).filter((m) => m && m.id && !idsMov.has(m.id) && /^\d{4}-\d{2}-\d{2}$/.test(m.fecha || '') && Number.isInteger(m.cents));
     const aj = data.ajustes || {};
@@ -605,7 +608,12 @@ async function importar(input) {
     const cards = [...new Set([...S.cards, ...(Array.isArray(aj.tarjetas) ? aj.tarjetas.map(String) : [])])];
     let importaPres = false;
     const t = db.transaction(['tickets', 'fotos', 'meta', 'movs'], 'readwrite');
-    movsNuevos.forEach((m) => t.objectStore('movs').put({ ...m, modificado: m.modificado || m.creado || new Date().toISOString() }));
+    movsNuevos.forEach((m) => {
+      const mm2 = { ...m, modificado: m.modificado || m.creado || ahoraR };
+      if (window.Sync && Sync.cubierto('mov', mm2)) { mm2.creado = ahoraR; mm2.modificado = ahoraR; }
+      t.objectStore('movs').put(mm2);
+    });
+    if (aj.reglas && typeof aj.reglas === 'object') t.objectStore('meta').put({ k: 'reglas', v: { ...aj.reglas, ...(S.meta.reglas || {}) } });
     if (Array.isArray(aj.cuentas) && aj.cuentas.length) t.objectStore('meta').put({ k: 'cuentas', v: [...new Set([...(S.meta.cuentas || []), ...aj.cuentas.map(String)])] });
     for (const { tk, blob } of nuevos) {
       t.objectStore('tickets').put(tk);
@@ -622,7 +630,7 @@ async function importar(input) {
       importaPres = true;
     }
     // Lo restaurado debe subirse a la nube aunque su fecha sea antigua.
-    t.objectStore('meta').put({ k: 'metaMod', v: modAjustes('categorias', 'tarjetas', ...(importaPres ? ['presupuesto'] : [])) });
+    t.objectStore('meta').put({ k: 'metaMod', v: modAjustes('categorias', 'tarjetas', ...(importaPres ? ['presupuesto'] : []), ...(aj.reglas ? ['reglas'] : [])) });
     t.objectStore('meta').put({ k: 'syncPush', v: '' });
     await done(t);
     await cargarTodo();
@@ -647,6 +655,7 @@ function csv() {
 async function pintarAjustes() {
   prepararCopia();
   if (window.Sync) Sync.pintar();
+  if (window.pintarReinicio) pintarReinicio();
   $('pres-total').value = S.pres.total ? centsATexto(S.pres.total) : '';
   $('pres-cats').innerHTML = S.cats.map((c) => `<label class="pres-cat"><span>${icono(c)} ${esc(c)}</span><input type="text" inputmode="decimal" data-cat="${esc(c)}" placeholder="—" value="${S.pres.cats[c] ? centsATexto(S.pres.cats[c]) : ''}"></label>`).join('');
   $('ed-categorias').value = S.cats.join('\n');

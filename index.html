@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
 
@@ -167,6 +167,25 @@
       <input id="in-importar" type="file" accept=".json,application/json" hidden>
     </div>
     <p class="nota">Restaurar añade los tickets de la copia que no existan ya en este móvil; no borra nada.</p>
+  </div>
+
+  <div class="bloque" id="bloque-reinicio">
+    <h2>⚠️ Borrar y empezar de nuevo</h2>
+    <p class="nota">Si se te ha liado todo, aquí puedes borrar y volver a subir los extractos. Se borra en este dispositivo, en la nube y en tus demás dispositivos (el móvil no lo volverá a traer).</p>
+    <label>¿Qué quieres borrar?
+      <select id="rs-alcance">
+        <option value="movs">Solo los movimientos del banco (cuentas y tarjetas)</option>
+        <option value="entidad">Los movimientos de una entidad concreta</option>
+        <option value="todo">TODO: tickets, movimientos, presupuesto y ajustes</option>
+      </select>
+    </label>
+    <label id="rs-ent-fila" hidden>Entidad<select id="rs-entidad"></select></label>
+    <label class="check" id="rs-reglas-fila"><input id="rs-reglas" type="checkbox"> Borrar también lo aprendido (reglas de clasificación)</label>
+    <p id="rs-resumen" class="nota"></p>
+    <button id="rs-copia" class="btn">1. Descargar copia de seguridad</button>
+    <label>2. Escribe BORRAR para confirmar<input id="rs-texto" type="text" autocomplete="off" autocapitalize="characters" placeholder="BORRAR"></label>
+    <button id="rs-borrar" class="peligro" disabled>3. Borrar ahora</button>
+    <p id="rs-estado" class="nota"></p>
   </div>
 
   <div class="bloque">

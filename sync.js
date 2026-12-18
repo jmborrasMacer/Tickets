@@ -13,7 +13,7 @@ const FB_CONFIG = {
 };
 const CORREO_PERMITIDO = 'xemabn@gmail.com';
 const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
-const APP_V = 'v24';
+const APP_V = 'v25';
 const FOTO_MAX = 900 * 1024; // un documento de Firestore admite 1 MiB
 
 /* ---------- adaptador sobre Firebase (se puede sustituir en pruebas) ---------- */
@@ -65,7 +65,31 @@ const Nube = {
     const x = d.data();
     return { blob: new Blob([x.data.toUint8Array()], { type: x.tipo || 'image/jpeg' }), fotoV: x.fotoV || '' };
   },
-  borrarFoto(id) { return FB.deleteDoc(this.ref('fotos', id)); }
+  borrarFoto(id) { return FB.deleteDoc(this.ref('fotos', id)); },
+  /* ---- reinicio: borrado en la nube + aviso a los demás dispositivos ---- */
+  async idsDe(col) { const snap = await FB.getDocs(FB.query(this.ref(col))); return snap.docs.map((d) => ({ id: d.id, ref: d.ref, data: d.data() })); },
+  async borrarVarios(refs) {
+    for (let i = 0; i < refs.length; i += 400) {
+      const b = FB.writeBatch(this.fs);
+      refs.slice(i, i + 400).forEach((r) => b.delete(r));
+      await b.commit();
+    }
+  },
+  async borrarPorAlcance(ev, idsLocales) {
+    const mov = (await this.idsDe('movs')).filter((d) => ev.alcance !== 'entidad' || d.data.cuenta === ev.entidad);
+    await this.borrarVarios(mov.map((d) => d.ref));
+    if (ev.alcance === 'todo') {
+      const tks = await this.idsDe('tickets');
+      await this.borrarVarios(tks.map((d) => d.ref));
+      const ids = new Set([...tks.map((d) => d.id), ...idsLocales]);
+      await this.borrarVarios([...ids].map((id) => this.ref('fotos', id)));
+      await this.borrarVarios((await this.idsDe('ajustes')).map((d) => d.ref));
+    } else if (ev.reglas) {
+      await this.borrarVarios([this.ref('ajustes', 'reglas')]);
+    }
+  },
+  async traerReinicios() { return (await this.idsDe('reinicios')).map((d) => ({ ...d.data, id: d.id })); },
+  subirReinicio(ev) { return FB.setDoc(this.ref('reinicios', ev.id), { ...ev, sync: FB.serverTimestamp() }); }
 };
 
 /* ---------- lógica de sincronización ---------- */
@@ -139,8 +163,54 @@ const Sync = (() => {
     if (vis('vista-ajustes')) pintarAjustes();
   }
 
+  /* ---------- reinicio (borrar y empezar de nuevo) ---------- */
+  // Un reinicio es un aviso guardado en la nube: «borra esto, creado antes de la fecha t». Cada dispositivo lo aplica una vez,
+  // y lo creado después (por ejemplo, los extractos que se vuelven a subir) se conserva.
+  function cubierto(tipo, x) {
+    const c = x.creado || x.modificado || '';
+    return (S.meta.reinicios || []).some((ev) => c <= ev.t && (tipo === 'ticket' ? ev.alcance === 'todo' : (ev.alcance === 'movs' || ev.alcance === 'todo' || (ev.alcance === 'entidad' && x.cuenta === ev.entidad))));
+  }
+
+  async function aplicarReinicioLocal(ev) {
+    const t = db.transaction(['tickets', 'fotos', 'movs', 'meta'], 'readwrite');
+    const viejo = (x) => (x.creado || x.modificado || '') <= ev.t;
+    const movs = await req(t.objectStore('movs').getAll());
+    movs.filter((m) => viejo(m) && (ev.alcance !== 'entidad' || m.cuenta === ev.entidad)).forEach((m) => t.objectStore('movs').delete(m.id));
+    if (ev.alcance === 'todo') {
+      const tks = await req(t.objectStore('tickets').getAll());
+      tks.filter(viejo).forEach((tk) => { t.objectStore('tickets').delete(tk.id); t.objectStore('fotos').delete(tk.id); });
+      ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'borrados', 'metaMod', 'ultimaTarjeta', 'syncPush', 'syncPull', 'syncPullM', 'syncCompleta14'].forEach((k) => t.objectStore('meta').delete(k));
+    }
+    if (ev.reglas || ev.alcance === 'todo') t.objectStore('meta').delete('reglas');
+    const lista = [...(S.meta.reinicios || []).filter((e) => e.id !== ev.id), ev].slice(-30);
+    t.objectStore('meta').put({ k: 'reinicios', v: lista });
+    await done(t);
+    await cargarTodo();
+    ajustesNube = null;
+  }
+
+  async function reiniciar(ev) {
+    for (let i = 0; i < 60 && corriendo; i++) await new Promise((r) => setTimeout(r, 500));
+    corriendo = true;
+    try {
+      if (usuario) {
+        if (!navigator.onLine) throw new Error('Sin conexión: para borrar también en la nube y en los demás dispositivos hace falta internet. Inténtalo de nuevo con conexión.');
+        estado('Borrando en la nube…');
+        await conTiempo(Nube.borrarPorAlcance(ev, S.tickets.map((tk) => tk.id)), 180000);
+        await conTiempo(Nube.subirReinicio(ev), 30000);
+      }
+      await aplicarReinicioLocal(ev);
+      estado('');
+    } catch (e) { estado(mensajeError(e), true); throw e; } finally { corriendo = false; }
+    await refrescarPantalla();
+  }
+
   async function bajar() {
     let cambios = 0;
+    // 0) reinicios hechos desde otro dispositivo
+    const evs = await conTiempo(Nube.traerReinicios(), 30000);
+    const hechos = new Set((S.meta.reinicios || []).map((e) => e.id));
+    for (const ev of evs.filter((e) => e && e.id && typeof e.t === 'string' && !hechos.has(e.id)).sort((a, b) => a.t.localeCompare(b.t))) { await aplicarReinicioLocal(ev); cambios++; }
     const desde = Math.max(0, (Number(S.meta.syncPull) || 0) - 2000);
     const remotos = await conTiempo(Nube.traer('tickets', desde), 40000);
     let maxSync = Number(S.meta.syncPull) || 0;
@@ -154,7 +224,7 @@ const Sync = (() => {
         if (l && (r.modificado || '') >= l.modificado) { t.objectStore('tickets').delete(r.id); t.objectStore('fotos').delete(r.id); cambios++; }
         continue;
       }
-      if (!ok(r)) continue;
+      if (!ok(r) || cubierto('ticket', r)) continue;
       const b = borrados[r.id];
       if (b && b >= r.modificado) continue; // lo borré aquí después: se subirá el borrado
       if (!l || r.modificado > l.modificado) { t.objectStore('tickets').put(limpio(r)); cambios++; }
@@ -203,7 +273,7 @@ const Sync = (() => {
     let n = 0;
     for (const r of remotos) {
       if (r._sync > max) max = r._sync;
-      if (!okMov(r)) continue;
+      if (!okMov(r) || cubierto('mov', r)) continue;
       const l = locales.get(r.id);
       if (!l || r.modificado > l.modificado) {
         const { _sync, sync, ...m } = r;
@@ -367,6 +437,6 @@ const Sync = (() => {
     b('btn-sync-salir', salir);
   }
 
-  return { arrancar, cambio, pintar, ahora: () => sincronizar(true) };
+  return { arrancar, cambio, pintar, ahora: () => sincronizar(true), reiniciar, cubierto };
 })();
 window.Sync = Sync; // las constantes de nivel superior no cuelgan de window; app.js lo busca ahí

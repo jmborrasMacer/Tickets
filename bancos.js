@@ -1036,11 +1036,64 @@ function abrirLote() {
   abrirVista('lote', 'vista-lote');
 }
 
+
+/* ---------- borrar y empezar de nuevo ---------- */
+const RS = { copia: false, ocupado: false };
+
+function recuentoReinicio() {
+  const al = $('rs-alcance').value;
+  const ent = $('rs-entidad').value;
+  const nm = al === 'entidad' ? S.movs.filter((m) => m.cuenta === ent).length : S.movs.length;
+  if (al === 'todo') return `Se borrarán ${S.tickets.length} tickets (con sus fotos), ${nm} movimientos, el presupuesto, las categorías y tarjetas, y lo aprendido.`;
+  return `Se borrarán ${nm} movimientos${al === 'entidad' ? ` de «${ent}»` : ''}. Los tickets, el presupuesto y las categorías se conservan.`;
+}
+
+function pintarReinicio() {
+  const ents = [...new Set(S.movs.map((m) => m.cuenta).filter(Boolean))].sort();
+  const sel = $('rs-entidad').value;
+  $('rs-entidad').innerHTML = ents.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('') || '<option value="">(no hay movimientos)</option>';
+  if (ents.includes(sel)) $('rs-entidad').value = sel;
+  const al = $('rs-alcance').value;
+  $('rs-ent-fila').hidden = al !== 'entidad';
+  $('rs-reglas-fila').hidden = al === 'todo';
+  $('rs-resumen').textContent = recuentoReinicio();
+  const ok = RS.copia && $('rs-texto').value.trim().toUpperCase() === 'BORRAR' && !RS.ocupado && !(al === 'entidad' && !ents.length);
+  $('rs-borrar').disabled = !ok;
+  $('rs-copia').textContent = RS.copia ? '✅ Copia descargada (puedes descargarla otra vez)' : '1. Descargar copia de seguridad';
+}
+
+async function ejecutarReinicio() {
+  const al = $('rs-alcance').value;
+  const ev = { id: 'r' + Date.now(), t: new Date().toISOString(), alcance: al, entidad: al === 'entidad' ? $('rs-entidad').value : '', reglas: al === 'todo' || $('rs-reglas').checked };
+  RS.ocupado = true; pintarReinicio();
+  $('rs-estado').textContent = 'Borrando…';
+  try {
+    await Sync.reiniciar(ev);
+    $('rs-estado').textContent = '✅ Borrado en este dispositivo, en la nube y en los demás. Ya puedes volver a subir los extractos (Movimientos → Subir).';
+    $('rs-texto').value = ''; RS.copia = false;
+    toast('Borrado completado');
+  } catch (e) {
+    $('rs-estado').textContent = '⚠️ No se ha borrado todo: ' + (e && e.message ? e.message : e);
+  }
+  RS.ocupado = false;
+  await cargarTodo();
+  pintarReinicio();
+  renderLista();
+}
+
 /* ---------- enlaces de la interfaz ---------- */
 function enlazarBancos() {
   $('btn-movs').onclick = () => { MV.mes = S.month || mesActual(); MV.tab = 'todos'; abrirVista('movs', 'vista-movs'); renderMovs(); };
   $('movs-cerrar').onclick = cerrarVista;
   $('movs-subir').onclick = abrirImport;
+  $('rs-alcance').onchange = pintarReinicio;
+  $('rs-entidad').onchange = pintarReinicio;
+  $('rs-texto').oninput = pintarReinicio;
+  $('rs-copia').onclick = async () => {
+    try { descargar(await construirCopia(), `copia-antes-de-borrar-${hoy()}.json`); RS.copia = true; await marcarCopia(); toast('Copia descargada. Guárdala en un sitio seguro.'); } catch (e) { toast('No se pudo preparar la copia: ' + (e && e.message ? e.message : e), 6000); }
+    pintarReinicio();
+  };
+  $('rs-borrar').onclick = () => { if (!window.Sync) { toast('La sincronización no está disponible'); return; } ejecutarReinicio(); };
   $('movs-lote').onclick = abrirLote;
   $('home-lote').onclick = abrirLote;
   $('movs-reclas').onclick = reclasificarTodo;
