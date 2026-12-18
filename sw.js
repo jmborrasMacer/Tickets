@@ -1,8 +1,8 @@
-const CACHE = 'tickets-v16';
+const CACHE = 'tickets-v19';
 const ASSETS = [
   './',
   './index.html',
-  './style.css',
+  './style.css?v=19',
   './app.js',
   './lector.js',
   './sync.js', './bancos.js',

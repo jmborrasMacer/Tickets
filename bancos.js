@@ -5,7 +5,9 @@
 
 const PAL_TARJETA = /liquid|tarj|visa|master|credito|crédito/;
 const PAL_PRESTAMO = /ptmo|prestamo|\bpt:|reembols|hipotec/;   // «LIQUID. CUOTA PTMO.» lleva «liquid» pero es un préstamo, no la tarjeta
-const PAL_TRASPASO = /traspas|transf|trf|bizum|a su favor/;
+const PAL_TRASPASO = /traspas|transf|\btrans\b|trf|bizum|a su favor/;
+// Brokers y neobancos: mover dinero ahí es ahorro o inversión, no un gasto, así que se propone como traspaso propio.
+const PAL_INVERSION = /trade republic|myinvestor|indexa capital|degiro|interactive brokers|scalable capital|freedom24|etoro/;
 
 /* ---------- utilidades ---------- */
 function hash53(str) {
@@ -74,10 +76,10 @@ function limpiarConcepto(c) {
   let s = String(c || '').replace(/\s+/g, ' ').trim();
   s = s.replace(/^(compra( con tarjeta| tarj\.?)?( en)?|pago (con )?tarjeta( en)?|pago m[oó]vil( en)?)\s*[:\-]?\s*/i, '');
   // Cuenta Bankinter: «RECIB /Vodafone Servicios, S.L» → «Recibo · Vodafone Servicios»
-  const bk = s.match(/^(recib(?:o)?|transf(?:\.)? ?(?:otra|nomina|inter\w*)?(?: inte)?|adeudo|bizum)\s*\/\s*(.+)$/i);
+  const bk = s.match(/^(recib(?:o)?|trans(?:f\.?)?(?: ?(?:otra|nomina|inm|inter\w*))?(?: inte)?|adeudo|bizum)\s*\/\s*(.+)$/i);
   if (bk) {
     const k = norm(bk[1]);
-    const et = /nomina/.test(k) ? 'Nómina' : /^transf/.test(k) ? 'Transferencia' : /^recib/.test(k) ? 'Recibo' : k === 'bizum' ? 'Bizum' : 'Adeudo';
+    const et = /nomina/.test(k) ? 'Nómina' : /^trans/.test(k) ? 'Transferencia' : /^recib/.test(k) ? 'Recibo' : k === 'bizum' ? 'Bizum' : 'Adeudo';
     const q = bk[2].replace(/[\s,]+S\.?\s?[LA]\.?\s?U?\.?$/i, '').replace(/\s+(S\.?\s?L\.?|S\.?\s?A\.?)$/i, '').trim();
     return et + ' · ' + (q === q.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{3}/.test(q) ? titulo(q) : q);
   }
@@ -275,29 +277,53 @@ function tarjetaDelExtracto(rows) {
 }
 
 /* ---------- conciliación ---------- */
+// Diccionario de comercios y conceptos habituales en España. Cada entrada: [patrón, categorías posibles en orden de preferencia].
+// Se usa la primera categoría tuya cuyo nombre contenga alguna de esas palabras (así vale con «Salud» o con «Farmacia»).
 const CAT_PALABRAS = [
-  [/iberdrola|endesa|naturgy|repsol luz|luz|electric|aigues|agua|aguas|gas natural|butano|gas\b/, 'hogar'],
-  [/movistar|vodafone|orange|digi|yoigo|masmovil|telefonica|fibra|telefon/, 'suscrip'],
-  [/netflix|spotify|hbo|disney|prime video|youtube|icloud|google one|apple\.com/, 'suscrip'],
-  [/seguro|mapfre|mutua|axa|allianz|linea directa|santalucia|asisa|sanitas/, 'hogar'],
-  [/farmacia|clinica|dentista|medic/, 'salud'],
-  [/mercadona|consum|carrefour|lidl|aldi|dia\b|eroski|alcampo|supermercado/, 'alimen'],
-  [/restaurante|bar\b|cafeteria|pizzeria|burger|mcdonald|telepizza|kebab/, 'restaur'],
-  [/repsol|cepsa|bp\b|shell|galp|gasolinera|estacion de servicio|peaje|parking/, 'combust'],
-  [/easypark|emt valencia|renfe|taxi|cabify|uber\b|blablacar|automocion|neumatic|recambios|taller/, 'transp'],
-  [/elespanol|el espanol|paypal.*google|google one/, 'suscrip'],
-  [/familycash|family cash|bonpreu|gadis|supersol|masymas|covirán|coviran/, 'alimen'],
-  [/baia food|food\b|tapas|taberna|mesón|meson/, 'restaur'],
-  [/amazon|aliexpress|zara|decathlon|ikea|leroy|mediamarkt|el corte ingles/, 'compra']
+  [/ayuntamiento|ajuntament|hacienda|agencia tributaria|aeat|tributos|\bibi\b|impuesto|\bdgt\b|seguridad social|tesoreria general|\btgss\b|\btasa\b|diputacion/, 'impuest|tasa|otros'],
+  [/cuota ptmo|cuota prestamo|prestamo|reembolso prestamo|hipoteca|comision reembolso/, 'prestam|hipotec|hogar|otros'],
+  [/iberdrola|endesa|naturgy|repsol luz|\bluz\b|electric|aigues|\bagua\b|aguas|emivasa|gas natural|butano|\bgas\b|holaluz|octopus|som energia|comunidad de propietarios|comunidad propietarios/, 'hogar|suministr|casa'],
+  [/seguro|mapfre|mutua|\baxa\b|allianz|linea directa|santalucia|generali|zurich|ocaso|reale\b|verti|\bmutualidad\b/, 'seguro|hogar'],
+  [/movistar|vodafone|orange|\bdigi\b|yoigo|masmovil|pepephone|\blowi\b|\bo2\b|telefonica|jazztel|fibra|simyo/, 'suscrip|telefon|hogar'],
+  [/netflix|spotify|hbo|\bmax\b|disney|prime video|youtube|icloud|google one|apple\.com|apple services|dazn|filmin|openai|chatgpt|anthropic|microsoft|adobe|dropbox|elespanol|el espanol|el pais|la vanguardia|patreon|linkedin|canva|notion|audible|kindle unlimited|twitch|playstation plus|xbox/, 'suscrip'],
+  [/farmacia|clinica|dentista|medic|optica|hospital|sanitas|asisa|adeslas|dkv|fisio|podolog|laboratorio|ortopedia|centro medico|psicolog|veterinar|parafarmacia/, 'farmac|salud'],
+  [/mercadona|consum\b|carrefour|lidl|aldi|\bdia\b|eroski|alcampo|supermercado|familycash|family cash|bonpreu|gadis|supersol|masymas|coviran|hipercor|supeco|condis|caprabo|ahorramas|froiz|\bspar\b|charter|simply|sorli|fruteria|carniceria|panaderia|\bhorno\b|pescaderia|charcuteria|veritas|biocoop|cooperativa agricola|coop agric/, 'aliment|super|compra'],
+  [/restaurante|\bbar\b|cafeteria|\bcafe\b|pizzeria|burger|mcdonald|telepizza|kebab|glovo|uber eats|just eat|tapas|taberna|meson|foster|\bvips\b|goiko|starbucks|domino|tagliatella|montaditos|heladeria|cerveceria|asador|baia food|food\b|sushi|ramen|bocateria|pasteleria|cocktail|gastrobar/, 'restaur|comida|ocio'],
+  [/repsol|cepsa|moeve|\bbp\b|shell|galp|gasolinera|estacion de servicio|petroprix|ballenoil|plenergy|\bavia\b|\bq8\b|\bdisa\b|carburante|combustible/, 'combust|gasolin|transp'],
+  [/parking|easypark|aparcamiento|telpark|\bsaba\b|\bbamsa\b|\bora\b|estacionamiento/, 'parking|aparc|transp'],
+  [/renfe|\bave\b|ouigo|iryo|\bemt\b|metro|taxi|cabify|uber\b|\bbolt\b|blablacar|autobus|\balsa\b|avanza|flixbus|vueling|ryanair|iberia|peaje|autopista|via-t|telepeaje|\bitv\b|taller|neumatic|norauto|midas|feu vert|recambios|automocion|\baena\b|tren\b|bus\b/, 'transp|coche|vehic'],
+  [/cine|cinesa|yelmo|teatro|ticketmaster|entradas|gimnasio|\bgym\b|basic-fit|mcfit|steam|playstation|nintendo|casino|loteria|hotel|booking|airbnb|camping|museo|parque|tickets?\b|eventbrite|fever|disfrutalo/, 'ocio|viaje'],
+  [/zara|h&m|\bhm\b|pull&bear|pull and bear|bershka|mango|primark|shein|stradivarius|lefties|springfield|cortefiel|calzedonia|decathlon|zapateria|deportes|sprinter|kiwoko/, 'ropa|compra'],
+  [/amazon|aliexpress|mediamarkt|pccomponentes|fnac|worten|ikea|leroy|bricomart|bauhaus|brico|wallapop|temu|ebay|apple store|el corte ingles|miravia|tiger|action\b|bazar|ferreteria|papeleria/, 'compra|hogar']
 ];
+
+// Clave de un concepto: lo que identifica al comercio o a la contraparte (sin importes, códigos ni números).
+// «WWW.AMAZON*BB56Z» → «amazon»; «Recibo · Vodafone Servicios» → «recibo vodafone servicios».
+function claveConcepto(c) {
+  const t = norm(limpiarConcepto(c)).split(/[^a-z0-9]+/).filter((w) => w && !/\d/.test(w));
+  return t.slice(0, 5).join(' ');
+}
+const reglaDe = (c) => (S.meta.reglas || {})[claveConcepto(c)] || null;
+
+function categoriaPorNombre(claves) {
+  for (const k of String(claves).split('|')) {
+    const hit = S.cats.find((c) => norm(c).includes(k));
+    if (hit) return hit;
+  }
+  return '';
+}
+
 function adivinarCategoria(concepto) {
+  const regla = reglaDe(concepto);                                     // 1) lo que ya has enseñado
+  if (regla && regla.c && S.cats.includes(regla.c)) return regla.c;
   const t = norm(concepto);
   const delTicket = S.tickets.find((x) => x.categoria && norm(x.comercio).length >= 4 && t.includes(norm(x.comercio)));
-  if (delTicket) return delTicket.categoria;
+  if (delTicket) return delTicket.categoria;                           // 2) tickets tuyos del mismo comercio
   let r = '';
   try { r = Lector.analizar(concepto, { cats: S.cats }).categoria || ''; } catch (_) { /* nada */ }
   if (r) return r;
-  for (const [re, k] of CAT_PALABRAS) if (re.test(t)) return S.cats.find((c) => norm(c).includes(k)) || '';
+  const limpio = norm(limpiarConcepto(concepto));
+  for (const [re, k] of CAT_PALABRAS) if (re.test(t) || re.test(limpio)) { const c = categoriaPorNombre(k); if (c) return c; }  // 3) diccionario
   return '';
 }
 
@@ -379,6 +405,21 @@ async function conciliar() {
     a.tipo = b.tipo = 'traspaso'; a.parId = b.id; b.parId = a.id; traspasos++;
   }
 
+  // 3b) traspasos «aprendidos»: si ya has marcado a mano un movimiento como traspaso o ignorado, los demás con el mismo
+  //     concepto (misma contraparte) se clasifican igual. Y las transferencias a brokers se tratan como traspaso propio.
+  const reglas = S.meta.reglas || {};
+  const aprendido = new Map();
+  movs.filter((m) => m.manual && m.origen === 'cuenta' && (m.tipo === 'traspaso' || m.tipo === 'ignorar')).forEach((m) => aprendido.set(norm(m.concepto), m.tipo));
+  for (const m of auto) {
+    if (m.tipo === 'liquidacion' || m.tipo === 'traspaso') continue;
+    const rg = reglas[claveConcepto(m.concepto)];
+    let t = rg && rg.t ? rg.t : '';
+    if (m.origen === 'cuenta') t = t || aprendido.get(norm(m.concepto)) || (PAL_INVERSION.test(norm(m.concepto)) ? 'traspaso' : '');
+    if (m.origen === 'tarjeta' && t !== 'ignorar') t = '';
+    if (m.origen === 'cuenta' && !['traspaso', 'ignorar', 'liquidacion'].includes(t)) t = '';          // en una tarjeta solo se puede ignorar
+    if (t) m.tipo = t;
+  }
+
   // 4) categoría sugerida para los gastos sin categorizar
   for (const m of auto) if (m.tipo === 'gasto' && !m.catManual && !m.ticketId) m.categoria = adivinarCategoria(m.concepto);
 
@@ -409,8 +450,10 @@ function construirItems() {
 /* ---------- por revisar ---------- */
 function porRevisar() {
   const r = [];
+  // contrapartes que ya has confirmado a mano (p. ej. «Trans /Proteco» como gasto): no se vuelven a preguntar
+  const confirmados = new Set(S.movs.filter((m) => m.manual && m.origen === 'cuenta').map((m) => norm(m.concepto)));
   for (const m of S.movs) {
-    if (m.manual || m.origen !== 'cuenta') continue;
+    if (m.manual || m.origen !== 'cuenta' || confirmados.has(norm(m.concepto))) continue;
     if (m.tipo === 'gasto' && -m.cents > 0 && !PAL_PRESTAMO.test(norm(m.concepto)) && PAL_TARJETA.test(norm(m.concepto)) && /tarj|visa|master|liquid|credito/.test(norm(m.concepto))) r.push({ m, motivo: 'Parece el cargo de una tarjeta pero no coincide con las compras subidas' });
     else if ((m.tipo === 'gasto' || m.tipo === 'ingreso') && PAL_TRASPASO.test(norm(m.concepto)) && !/nomina|pension|prestaci|devoluc/.test(norm(m.concepto))) r.push({ m, motivo: 'Posible traspaso entre tus cuentas' });
   }
@@ -478,7 +521,13 @@ function abrirMov(id) {
   $('mov-datos').innerHTML = `<div class="kpi"><span class="${m.cents < 0 ? 'neg' : 'pos'}">${fmt(m.cents)}</span><small>${esc(m.fecha.split('-').reverse().join('/'))} · ${esc(m.cuenta)} (${m.origen === 'cuenta' ? 'cuenta' : 'tarjeta'})</small></div><p class="nota">${esc(m.concepto)}</p>`;
   const tipos = m.origen === 'tarjeta' ? ['gasto', 'ignorar'] : ['gasto', 'ingreso', 'liquidacion', 'traspaso', 'ignorar'];
   $('mov-tipo').innerHTML = tipos.map((t) => `<option value="${t}">${ESTADOS[t]}</option>`).join('');
-  $('mov-tipo').value = tipos.includes(m.tipo) ? m.tipo : 'gasto';
+  let sel = tipos.includes(m.tipo) ? m.tipo : 'gasto';
+  const pareceTarjeta = m.origen === 'cuenta' && sel === 'gasto' && !m.manual && !PAL_PRESTAMO.test(norm(m.concepto)) && /visa|master|tarj|credito/.test(norm(m.concepto));
+  if (pareceTarjeta) sel = 'liquidacion';                  // se propone, pero no se guarda hasta pulsar Guardar
+  $('mov-tipo').value = sel;
+  $('mov-tipo-ayuda').textContent = m.origen === 'cuenta'
+    ? (pareceTarjeta ? 'Parece el recibo mensual de la tarjeta: se propone «Cargo mensual de la tarjeta». Pulsa Guardar para confirmarlo.' : '«Cargo mensual de la tarjeta»: el recibo que la cuenta paga por la tarjeta. No cuenta como gasto, porque las compras ya están en los movimientos de la tarjeta. «Traspaso propio»: dinero entre tus cuentas.')
+    : '';
   const cats = [...new Set([...S.cats, ...(m.categoria ? [m.categoria] : [])])];
   $('mov-cat').innerHTML = '<option value="">Sin categoría</option>' + cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   $('mov-cat').value = m.categoria || '';
@@ -503,7 +552,16 @@ async function guardarMov() {
   const t = db.transaction('movs', 'readwrite');
   t.objectStore('movs').put(m);
   await done(t);
+  // Aprende: la próxima vez que aparezca el mismo comercio o contraparte se clasificará igual.
+  const k = claveConcepto(m.concepto);
+  if (k) {
+    const rg = { ...(S.meta.reglas || {}) };
+    if (m.origen === 'cuenta' && (tipo === 'traspaso' || tipo === 'ignorar')) rg[k] = { t: tipo };
+    else if (tipo === 'gasto' && cat && m.catManual) rg[k] = { c: cat };
+    if (rg[k] !== (S.meta.reglas || {})[k]) await setMeta('reglas', rg);
+  }
   await cargarTodo();
+  if (k) await conciliar();
   avisarSync();
   toast('Movimiento actualizado');
   cerrarVista();
@@ -546,9 +604,11 @@ function abrirImport() {
 }
 
 async function alElegirExtracto(input) {
-  const f = input.files && input.files[0];
+  const todos = Array.from(input.files || []);
+  const f = todos[0];
   input.value = '';
   if (!f) return;
+  if (todos.length > 1) { await importarVarios(todos); return; }
   $('imp-info').textContent = 'Leyendo ' + f.name + '…';
   $('imp-resultado').hidden = true;
   try {
@@ -620,11 +680,11 @@ function actualizarPrevia() {
 }
 
 // Identificador estable: mismo movimiento → mismo id, aunque se suba el extracto otra vez (se numeran los idénticos del mismo día).
-function idsMovs(movs) {
-  const nombre = nombreImp() || '?';
+function idsMovs(movs, tipoImp = IMP.tipo, nombreArg) {
+  const nombre = nombreArg || nombreImp() || '?';
   const vistos = new Map();
   return movs.map((m) => {
-    const k = [IMP.tipo, nombre, m.fecha, m.cents, norm(m.concepto)].join('|');
+    const k = [tipoImp, nombre, m.fecha, m.cents, norm(m.concepto)].join('|');
     const n = (vistos.get(k) || 0) + 1; vistos.set(k, n);
     return { ...m, id: 'm' + hash53(k + '|' + n) };
   });
@@ -674,11 +734,126 @@ async function importarExtracto() {
   }
 }
 
+
+/* ---------- clasificar por grupos ---------- */
+const LOTE = { grupos: [] };
+
+function gruposLote() {
+  const g = new Map();
+  for (const m of S.movs) {
+    if (m.tipo !== 'gasto' || m.ticketId || m.categoria || m.catManual) continue;
+    const k = claveConcepto(m.concepto) || '(sin nombre)';
+    let x = g.get(k);
+    if (!x) { x = { k, n: 0, total: 0, nombres: new Map(), origenes: new Set() }; g.set(k, x); }
+    const nom = limpiarConcepto(m.concepto);
+    x.n++; x.total += -m.cents; x.origenes.add(m.origen); x.nombres.set(nom, (x.nombres.get(nom) || 0) + 1);
+  }
+  return [...g.values()].sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+}
+
+function renderLote() {
+  LOTE.grupos = gruposLote();
+  const tot = LOTE.grupos.reduce((a, g) => a + g.total, 0);
+  const nmov = LOTE.grupos.reduce((a, g) => a + g.n, 0);
+  $('lote-info').textContent = LOTE.grupos.length
+    ? `${nmov} movimientos sin categoría (${fmt(tot)}) en ${LOTE.grupos.length} grupos, de mayor a menor importe. Elige qué es cada grupo: se aplica a todos sus movimientos y la app lo recuerda para los próximos extractos.`
+    : '🎉 No queda nada sin categoría.';
+  const cats = S.cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  $('lote-lista').innerHTML = LOTE.grupos.map((g, i) => {
+    const nom = [...g.nombres.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const soloCuenta = !g.origenes.has('tarjeta');
+    return `<div class="lote-g"><div class="lote-top"><b>${esc(nom)}</b><span>${g.n} mov. · ${fmt(g.total)}</span></div>` +
+      `<select data-i="${i}"><option value="">Elegir…</option>${cats}${soloCuenta ? '<option value="@traspaso">↔ Traspaso propio (no es gasto)</option><option value="@liquidacion">💳 Cargo mensual de la tarjeta (no es gasto)</option>' : ''}<option value="@ignorar">🚫 Ignorar (no cuenta)</option></select></div>`;
+  }).join('');
+}
+
+async function asignarGrupo(i, val) {
+  const g = LOTE.grupos[i];
+  if (!g || !val) return;
+  const r = { ...(S.meta.reglas || {}) };
+  r[g.k] = val === '@traspaso' ? { t: 'traspaso' } : val === '@liquidacion' ? { t: 'liquidacion' } : val === '@ignorar' ? { t: 'ignorar' } : { c: val };
+  await setMeta('reglas', r);
+  await conciliar();
+  toast(`${g.n} movimiento${g.n === 1 ? '' : 's'} clasificado${g.n === 1 ? '' : 's'}`);
+  renderLote();
+  renderMovs();
+}
+
+async function reclasificarTodo() {
+  const antes = S.movs.filter((m) => !m.categoria && m.tipo === 'gasto').length;
+  const r = await conciliar();
+  avisarSync();
+  const despues = S.movs.filter((m) => !m.categoria && m.tipo === 'gasto').length;
+  renderMovs();
+  toast(`Reclasificado: ${r.cambios} movimientos cambiados. Sin categoría: ${antes} → ${despues}. Los corregidos a mano no se tocan.`, 6000);
+}
+
+/* ---------- importar varios archivos de golpe ---------- */
+async function importarVarios(files) {
+  const ids = new Set(S.movs.map((m) => m.id));
+  const ahora = new Date().toISOString();
+  const lineas = [];
+  let nuevosTotal = 0;
+  const cuentas = Array.isArray(S.meta.cuentas) && S.meta.cuentas.length ? S.meta.cuentas : ['Cuenta Bankinter'];
+  for (const f of files) {
+    $('imp-info').textContent = `Leyendo ${f.name}…`;
+    try {
+      const rows = await leerArchivoFilas(f);
+      const mapa = detectarColumnas(rows);
+      if (!(mapa.fecha >= 0 && (mapa.importe >= 0 || mapa.cargo >= 0 || mapa.abono >= 0))) { lineas.push(`⚠️ ${f.name}: no reconozco las columnas. Súbelo suelto para elegirlas a mano.`); continue; }
+      const tj = tarjetaDelExtracto(rows);
+      const tipo = tj ? 'tarjeta' : (rows.slice(0, 5).some((r) => /movimientos de la cuenta/i.test(String(r[0] ?? ''))) ? 'cuenta' : IMP.tipo);
+      let nombre;
+      if (tipo === 'tarjeta') nombre = (tj && (S.cards.find((c) => tj.u4 && c.includes(tj.u4)) || tj.nombre)) || nombreImp() || 'Tarjeta';
+      else nombre = (IMP.tipo === 'cuenta' && nombreImp()) || cuentas[0];
+      let inv = false;
+      if (tipo === 'tarjeta') { const t = extraerMovs(rows, mapa, false).movs; inv = t.filter((x) => x.cents > 0).length > t.length / 2; }
+      const { movs, pendientes } = extraerMovs(rows, mapa, inv);
+      const nuevos = idsMovs(movs, tipo, nombre).filter((m) => !ids.has(m.id));
+      nuevos.forEach((m) => ids.add(m.id));
+      if (nuevos.length) {
+        const t = db.transaction('movs', 'readwrite');
+        nuevos.forEach((m) => t.objectStore('movs').put({
+          id: m.id, origen: tipo, cuenta: nombre, fecha: m.fecha, concepto: m.concepto, cents: m.cents,
+          tipo: '', categoria: '', ticketId: '', liqId: '', parId: '', manual: false, catManual: false, creado: ahora, modificado: ahora
+        }));
+        await done(t);
+        if (tipo === 'cuenta' && !cuentas.includes(nombre)) { cuentas.push(nombre); await setMeta('cuentas', cuentas.slice()); }
+        if (tipo === 'tarjeta' && !S.cards.includes(nombre)) await setMeta('tarjetas', [...S.cards, nombre]);
+      }
+      nuevosTotal += nuevos.length;
+      lineas.push(`✅ ${f.name} (${tipo === 'tarjeta' ? '💳' : '🏦'} ${nombre}): ${nuevos.length} nuevos de ${movs.length}${pendientes ? ` · ${pendientes} pendientes sin importar` : ''}`);
+    } catch (e) { lineas.push(`⚠️ ${f.name}: ${e && e.message ? e.message : e}`); }
+  }
+  await cargarTodo();
+  const r = await conciliar();
+  avisarSync();
+  const rev = porRevisar().length;
+  const sinCat = gruposLote().length;
+  $('imp-previa').hidden = true;
+  $('imp-info').textContent = '';
+  $('imp-resultado').hidden = false;
+  $('imp-resultado').innerHTML = `<h2>Importados ${files.length} archivos</h2><p><b>${nuevosTotal}</b> movimientos nuevos.</p><ul class="res-lista">${lineas.map((l) => `<li>${esc(l)}</li>`).join('')}` +
+    `<li>✅ ${r.conTicket} compras cuadradas con un ticket · 🔁 ${r.liquidaciones} cargos de tarjeta reconocidos · ↔️ ${r.traspasos} traspasos</li></ul>` +
+    `<p>Siguiente paso: <b>clasificar por grupos</b> (${sinCat} grupos sin categoría) y revisar lo dudoso (${rev}).</p><button id="imp-lote" class="primario">Clasificar por grupos</button>`;
+  $('imp-lote').onclick = () => { cerrarVista(); setTimeout(abrirLote, 50); };
+  renderLista();
+}
+
+function abrirLote() {
+  renderLote();
+  abrirVista('lote', 'vista-lote');
+}
+
 /* ---------- enlaces de la interfaz ---------- */
 function enlazarBancos() {
   $('btn-movs').onclick = () => { MV.mes = S.month || mesActual(); MV.tab = 'todos'; abrirVista('movs', 'vista-movs'); renderMovs(); };
   $('movs-cerrar').onclick = cerrarVista;
   $('movs-subir').onclick = abrirImport;
+  $('movs-lote').onclick = abrirLote;
+  $('movs-reclas').onclick = reclasificarTodo;
+  $('lote-cerrar').onclick = cerrarVista;
+  $('lote-lista').onchange = (e) => { const sel = e.target.closest('select[data-i]'); if (sel) asignarGrupo(Number(sel.dataset.i), sel.value); };
   $('movs-ant').onclick = () => { MV.mes = ymSumar(MV.mes, -1); renderMovs(); };
   $('movs-sig').onclick = () => { if (MV.mes < mesActual()) { MV.mes = ymSumar(MV.mes, 1); renderMovs(); } };
   $('movs-mes').onclick = () => { MV.mes = mesActual(); renderMovs(); };

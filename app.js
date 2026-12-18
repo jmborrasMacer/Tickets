@@ -106,7 +106,7 @@ async function cargarTodo() {
   S.items = construirItems();
 }
 
-const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas'];
+const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
 // Anota cuándo se cambió cada ajuste, para que la sincronización sepa cuál es el más reciente.
 const modAjustes = (...ks) => { const m = { ...(S.meta.metaMod || {}) }; const ahora = new Date().toISOString(); ks.forEach((k) => { m[k] = ahora; }); return m; };
 const avisarSync = () => { if (window.Sync) Sync.cambio(); };
@@ -145,6 +145,7 @@ window.addEventListener('popstate', () => {
   else if (v === 'movs') { mostrar('vista-movs'); renderMovs(); }
   else if (v === 'import') mostrar('vista-import');
   else if (v === 'mov') mostrar('vista-mov');
+  else if (v === 'lote') { mostrar('vista-lote'); renderLote(); }
   else { mostrar('vista-lista'); renderLista(); }
 });
 

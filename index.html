@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 
@@ -205,7 +205,7 @@
 
 <!-- ===== MOVIMIENTOS DEL BANCO ===== -->
 <section id="vista-movs" class="vista" hidden>
-  <header class="barra"><button id="movs-cerrar" class="icono" aria-label="Volver">←</button><h1>Movimientos</h1><span class="acciones"><button id="movs-subir" class="enlace">⬆️ Subir</button></span></header>
+  <header class="barra"><button id="movs-cerrar" class="icono" aria-label="Volver">←</button><h1>Movimientos</h1><span class="acciones"><button id="movs-lote" class="enlace">🗂️ Grupos</button><button id="movs-reclas" class="enlace">🔁 Reclasificar</button><button id="movs-subir" class="enlace">⬆️ Subir</button></span></header>
   <div class="mes">
     <button id="movs-ant" class="icono" aria-label="Mes anterior">‹</button>
     <button id="movs-mes" class="mes-label"></button>
@@ -218,6 +218,14 @@
   <div id="movs-lista" class="lista"></div>
 </section>
 
+<section id="vista-lote" class="vista" hidden>
+  <header class="barra"><button id="lote-cerrar" class="icono" aria-label="Volver">←</button><h1>Clasificar por grupos</h1></header>
+  <div class="bloque">
+    <p id="lote-info" class="nota"></p>
+    <div id="lote-lista"></div>
+  </div>
+</section>
+
 <section id="vista-import" class="vista" hidden>
   <header class="barra"><button id="import-cerrar" class="icono" aria-label="Volver">←</button><h1>Subir movimientos</h1></header>
   <div class="bloque">
@@ -225,7 +233,7 @@
     <div id="imp-tipo" class="seg"><button data-t="cuenta" aria-pressed="true">🏦 Cuenta corriente</button><button data-t="tarjeta" aria-pressed="false">💳 Tarjeta</button></div>
     <label>Nombre<select id="imp-nombre"></select></label>
     <input id="imp-nuevo" type="text" hidden>
-    <label class="archivo primario">Elegir archivo (.xlsx, .xls, .csv)<input id="imp-archivo" type="file" accept=".xlsx,.xls,.csv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+    <label class="archivo primario">Elegir archivo o varios a la vez (.xlsx, .xls, .csv)<input id="imp-archivo" type="file" multiple accept=".xlsx,.xls,.csv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
     <p id="imp-info" class="nota"></p>
   </div>
   <div id="imp-previa" class="bloque" hidden>
@@ -250,7 +258,8 @@
     <div id="mov-datos"></div>
     <p id="mov-ticket" class="aviso" hidden></p>
     <button id="mov-ver-ticket" class="enlace" hidden>Ver el ticket</button>
-    <label>Qué es<select id="mov-tipo"></select></label>
+    <label>Tipo de movimiento<select id="mov-tipo"></select></label>
+    <p id="mov-tipo-ayuda" class="nota"></p>
     <label>Categoría<select id="mov-cat"></select></label>
     <button id="mov-guardar" class="primario">Guardar</button>
     <button id="mov-auto" class="enlace" hidden>Volver a clasificar automáticamente</button>

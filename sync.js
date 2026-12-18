@@ -12,8 +12,8 @@ const FB_CONFIG = {
   appId: '1:186731706871:web:d03d550ac7a549b7cc16f2'
 };
 const CORREO_PERMITIDO = 'xemabn@gmail.com';
-const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas'];
-const APP_V = 'v16';
+const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
+const APP_V = 'v19';
 const FOTO_MAX = 900 * 1024; // un documento de Firestore admite 1 MiB
 
 /* ---------- adaptador sobre Firebase (se puede sustituir en pruebas) ---------- */
@@ -177,7 +177,9 @@ const Sync = (() => {
           let v = JSON.parse(a.v);
           // tarjetas y cuentas: se juntan las listas de los dos dispositivos para no perder ningún nombre
           if ((a.id === 'tarjetas' || a.id === 'cuentas') && Array.isArray(v) && Array.isArray(S.meta[a.id])) v = [...new Set([...v, ...S.meta[a.id]])];
-          const distinta = JSON.stringify(v) !== a.v;
+          if (a.id === 'reglas' && v && typeof v === 'object' && !Array.isArray(v)) v = { ...(S.meta.reglas || {}), ...v };
+          const canon = (x) => JSON.stringify(Array.isArray(x) ? [...x].sort() : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).sort()) : x);
+          const distinta = canon(v) !== canon(JSON.parse(a.v));
           ta.objectStore('meta').put({ k: a.id, v }); mm[a.id] = distinta ? new Date().toISOString() : a.modificado; cambios++;   // si la unión añade nombres, se vuelve a subir
         } catch (_) { /* dato dañado */ }
       }
