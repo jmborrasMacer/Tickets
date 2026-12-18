@@ -65,12 +65,39 @@ function leerFecha(v) {
 
 function dias(a, b) { return Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000); }
 
+function titulo(s) {
+  return s.toLowerCase().replace(/(^|[\s·'’.\-/*])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+}
+
 function limpiarConcepto(c) {
   let s = String(c || '').replace(/\s+/g, ' ').trim();
   s = s.replace(/^(compra( con tarjeta| tarj\.?)?( en)?|pago (con )?tarjeta( en)?|pago m[oó]vil( en)?)\s*[:\-]?\s*/i, '');
+  // Cuenta Bankinter: «RECIB /Vodafone Servicios, S.L» → «Recibo · Vodafone Servicios»
+  const bk = s.match(/^(recib(?:o)?|transf(?:\.)? ?(?:otra|nomina|inter\w*)?(?: inte)?|adeudo|bizum)\s*\/\s*(.+)$/i);
+  if (bk) {
+    const k = norm(bk[1]);
+    const et = /nomina/.test(k) ? 'Nómina' : /^transf/.test(k) ? 'Transferencia' : /^recib/.test(k) ? 'Recibo' : k === 'bizum' ? 'Bizum' : 'Adeudo';
+    const q = bk[2].replace(/[\s,]+S\.?\s?[LA]\.?\s?U?\.?$/i, '').replace(/\s+(S\.?\s?L\.?|S\.?\s?A\.?)$/i, '').trim();
+    return et + ' · ' + (q === q.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{3}/.test(q) ? titulo(q) : q);
+  }
+  const pt = s.match(/^(liquid\.? cuota ptmo\.?|reembols\.? pt:?|com\.? reem\.? pt:?)\s*(\d*)$/i);
+  if (pt) {
+    const k = norm(pt[1]);
+    return (k.startsWith('liquid') ? 'Cuota préstamo' : k.startsWith('com') ? 'Comisión reembolso préstamo' : 'Reembolso préstamo') + (pt[2] ? ' ' + pt[2] : '');
+  }
+  if (/^recibo visa cl[aá]sica?$/i.test(s)) return 'Recibo Visa Clásica';
+  // «WWW.AMAZON*BB56Z0OU4» → «Amazon» (se quita el código de operación)
+  const web = s.match(/^(?:www\.)?([a-z0-9-]+)(?:\.[a-z]{2,3})?\*\S*$/i);
+  if (web) return titulo(web[1]);
   const pp = s.match(/^paypal\s*\*\s*(.+)$/i);
-  if (pp) s = 'PayPal · ' + pp[1];
-  if (s && s === s.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{3}/.test(s)) s = s.toLowerCase().replace(/(^|[\s·'’.\-/*])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  if (pp) {
+    // «PAYPAL *GOOGLE GOOGLE ONE» → «PayPal · Google One» (se quitan palabras repetidas seguidas)
+    const resto = pp[1].replace(/\b(\S+)(\s+\1\b)+/gi, '$1');
+    return 'PayPal · ' + (resto === resto.toUpperCase() ? titulo(resto) : resto);
+  }
+  s = s.replace(/^(sp|sumup \*?)\s+(?=\S)/i, '');            // «SP BAIA FOOD» (Shopify) → «BAIA FOOD»
+  s = s.replace(/\s+S\.?\s?L\.?\s?U?\.?$|\s+S\.?\s?A\.?$/i, '');   // «… S.L.U.» / «… S.A.»
+  if (s && s === s.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{3}/.test(s)) s = titulo(s);
   return s || String(c || '').trim();
 }
 
@@ -199,11 +226,25 @@ function nombresColumnas(rows, mapa) {
   return l;
 }
 
+// Bankinter (tarjeta): el extracto trae «Total Crédito» y, debajo, un bloque «MOVIMIENTOS PENDIENTES» (compras
+// aún no cargadas, con el comercio recortado). Ese bloque NO se importa: cuando se carguen aparecerán en el
+// siguiente extracto y, si se importaran ahora, quedarían duplicadas.
+const RE_PENDIENTES = /pendiente|en espera|retenid|reservad|autorizaci[oó]n/i;
+
 function extraerMovs(rows, mapa, invertir) {
   const out = [];
-  let descartadas = 0;
+  let descartadas = 0, pendientes = 0, enPend = false, total = null;
   for (const r of rows.slice(mapa.hdr + 1)) {
-    if (r.every((x) => String(x ?? '').trim() === '')) continue;
+    const llenas = r.filter((x) => String(x ?? '').trim() !== '');
+    if (!llenas.length) continue;
+    const primera = String(llenas[0]).trim();
+    if (llenas.length === 1 && RE_PENDIENTES.test(primera) && leerImporte(llenas[0]) === null) { enPend = true; continue; }
+    if (/^total/i.test(primera)) {                       // fila de totales: sirve para comprobar la suma
+      const t = leerImporte(llenas[llenas.length - 1]);
+      if (!enPend && total === null && t !== null) total = t;
+      continue;
+    }
+    if (mapa.hdr >= 0 && r.map(headNorm).join('|') === rows[mapa.hdr].map(headNorm).join('|')) continue; // cabecera repetida
     const fecha = leerFecha(r[mapa.fecha]);
     let cents = null;
     if (mapa.importe >= 0) cents = leerImporte(r[mapa.importe]);
@@ -213,10 +254,23 @@ function extraerMovs(rows, mapa, invertir) {
       if (c !== null || a !== null) cents = (a === null ? 0 : Math.abs(a)) - (c === null ? 0 : Math.abs(c));
     }
     const concepto = [...new Set(mapa.concepto.map((j) => String(r[j] ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' · ');
-    if (!fecha || cents === null || cents === 0) { if (r.filter((x) => String(x ?? '').trim()).length >= 2) descartadas++; continue; }
+    if (!fecha || cents === null || cents === 0) { if (llenas.length >= 2) descartadas++; continue; }
+    if (enPend) { pendientes++; continue; }
     out.push({ fecha, concepto, cents: invertir ? -cents : cents });
   }
-  return { movs: out, descartadas };
+  return { movs: out, descartadas, pendientes, total };
+}
+
+// Nombre de la tarjeta según la cabecera del extracto: «Número de tarjeta: Visa Clasi (....8346)» → «Visa Clasi 8346».
+function tarjetaDelExtracto(rows) {
+  for (const r of rows.slice(0, 8)) {
+    const m = String(r[0] ?? '').match(/tarjeta[^:]*:\s*(.+)$/i);
+    if (!m) continue;
+    const u4 = (m[1].match(/(\d{4})\s*\)?\s*$/) || [])[1] || '';
+    const nombre = m[1].replace(/\(.*\)/, '').replace(/\s+/g, ' ').trim();
+    return { nombre: [nombre, u4].filter(Boolean).join(' '), u4 };
+  }
+  return null;
 }
 
 /* ---------- conciliación ---------- */
@@ -229,6 +283,10 @@ const CAT_PALABRAS = [
   [/mercadona|consum|carrefour|lidl|aldi|dia\b|eroski|alcampo|supermercado/, 'alimen'],
   [/restaurante|bar\b|cafeteria|pizzeria|burger|mcdonald|telepizza|kebab/, 'restaur'],
   [/repsol|cepsa|bp\b|shell|galp|gasolinera|estacion de servicio|peaje|parking/, 'combust'],
+  [/easypark|emt valencia|renfe|taxi|cabify|uber\b|blablacar|automocion|neumatic|recambios|taller/, 'transp'],
+  [/elespanol|el espanol|paypal.*google|google one/, 'suscrip'],
+  [/familycash|family cash|bonpreu|gadis|supersol|masymas|covirán|coviran/, 'alimen'],
+  [/baia food|food\b|tapas|taberna|mesón|meson/, 'restaur'],
   [/amazon|aliexpress|zara|decathlon|ikea|leroy|mediamarkt|el corte ingles/, 'compra']
 ];
 function adivinarCategoria(concepto) {
@@ -353,7 +411,7 @@ function porRevisar() {
   for (const m of S.movs) {
     if (m.manual || m.origen !== 'cuenta') continue;
     if (m.tipo === 'gasto' && -m.cents > 0 && PAL_TARJETA.test(norm(m.concepto)) && /tarj|visa|master|liquid|credito/.test(norm(m.concepto))) r.push({ m, motivo: 'Parece el cargo de una tarjeta pero no coincide con las compras subidas' });
-    else if ((m.tipo === 'gasto' || m.tipo === 'ingreso') && PAL_TRASPASO.test(norm(m.concepto))) r.push({ m, motivo: 'Posible traspaso entre tus cuentas' });
+    else if ((m.tipo === 'gasto' || m.tipo === 'ingreso') && PAL_TRASPASO.test(norm(m.concepto)) && !/nomina|pension|prestaci|devoluc/.test(norm(m.concepto))) r.push({ m, motivo: 'Posible traspaso entre tus cuentas' });
   }
   // tickets dentro del periodo de una tarjeta subida que no aparecen en ella
   const compras = S.movs.filter((m) => m.origen === 'tarjeta');
@@ -460,11 +518,16 @@ async function movAutomatico() {
 }
 
 /* ---------- importación ---------- */
-const IMP = { tipo: 'cuenta', rows: null, mapa: null, nombreArchivo: '' };
+const IMP = { tipo: 'cuenta', tarjeta: null, rows: null, mapa: null, nombreArchivo: '' };
 
 function pintarNombres() {
   const cuentas = Array.isArray(S.meta.cuentas) && S.meta.cuentas.length ? S.meta.cuentas : ['Cuenta Bankinter'];
-  const lista = IMP.tipo === 'cuenta' ? cuentas : [...new Set([...S.cards, ...S.movs.filter((m) => m.origen === 'tarjeta').map((m) => m.cuenta)])];
+  let lista = IMP.tipo === 'cuenta' ? cuentas.slice() : [...new Set([...S.cards, ...S.movs.filter((m) => m.origen === 'tarjeta').map((m) => m.cuenta)])];
+  const t = IMP.tarjeta;
+  if (IMP.tipo === 'tarjeta' && t) {
+    const ya = lista.find((c) => t.u4 && c.includes(t.u4));          // si ya hay una tarjeta con esas 4 cifras, se usa esa
+    if (!ya) lista.unshift(t.nombre); else lista.unshift(...lista.splice(lista.indexOf(ya), 1));
+  }
   $('imp-nombre').innerHTML = lista.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('') + '<option value="__nuevo">➕ Otro nombre…</option>';
   $('imp-nuevo').hidden = true;
   $('imp-nuevo').placeholder = IMP.tipo === 'cuenta' ? 'Ej. Cuenta Bankinter' : 'Ej. Visa Bankinter';
@@ -472,7 +535,7 @@ function pintarNombres() {
 const nombreImp = () => ($('imp-nombre').value === '__nuevo' ? $('imp-nuevo').value.trim() : $('imp-nombre').value);
 
 function abrirImport() {
-  IMP.rows = null; IMP.mapa = null;
+  IMP.rows = null; IMP.mapa = null; IMP.tarjeta = null;
   $('imp-previa').hidden = true; $('imp-resultado').hidden = true; $('imp-info').textContent = '';
   pintarNombres();
   abrirVista('import', 'vista-import');
@@ -488,6 +551,17 @@ async function alElegirExtracto(input) {
     IMP.rows = await leerArchivoFilas(f);
     IMP.nombreArchivo = f.name;
     IMP.mapa = detectarColumnas(IMP.rows);
+    IMP.tarjeta = tarjetaDelExtracto(IMP.rows);
+    const esCuenta = !IMP.tarjeta && IMP.rows.slice(0, 5).some((r) => /movimientos de la cuenta/i.test(String(r[0] ?? '')));
+    if (esCuenta && IMP.tipo !== 'cuenta') {              // «MOVIMIENTOS DE LA CUENTA ES16…»: es de la cuenta corriente
+      IMP.tipo = 'cuenta';
+      document.querySelectorAll('#imp-tipo button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === 'cuenta')));
+    }
+    if (IMP.tarjeta && IMP.tipo !== 'tarjeta') {          // el archivo dice que es de una tarjeta: se cambia solo
+      IMP.tipo = 'tarjeta';
+      document.querySelectorAll('#imp-tipo button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === 'tarjeta')));
+    }
+    pintarNombres();
     const ok = IMP.mapa.fecha >= 0 && (IMP.mapa.importe >= 0 || IMP.mapa.cargo >= 0 || IMP.mapa.abono >= 0);
     $('imp-info').textContent = ok ? `${f.name}: ${IMP.rows.length} filas leídas.` : `${f.name}: no he podido reconocer las columnas. Elígelas a mano.`;
     // en una tarjeta lo normal son compras: si la mayoría vienen en positivo, se invierte el signo
@@ -523,7 +597,7 @@ function pintarPrevia() {
 
 function actualizarPrevia() {
   const mp = IMP.mapa;
-  const { movs, descartadas } = extraerMovs(IMP.rows, mp, $('imp-invertir').checked);
+  const { movs, descartadas, pendientes, total } = extraerMovs(IMP.rows, mp, $('imp-invertir').checked);
   IMP.parsed = movs;
   const ids = new Set(S.movs.map((m) => m.id));
   const nuevos = idsMovs(movs).filter((m) => !ids.has(m.id));
@@ -531,7 +605,9 @@ function actualizarPrevia() {
   const ent = movs.filter((m) => m.cents > 0).reduce((a, m) => a + m.cents, 0);
   const fechas = movs.map((m) => m.fecha).sort();
   $('imp-resumen').innerHTML = movs.length
-    ? `<b>${movs.length}</b> movimientos del ${fechas[0].split('-').reverse().join('/')} al ${fechas[fechas.length - 1].split('-').reverse().join('/')}. Salidas: <b>${fmt(Math.abs(sal))}</b> · entradas: <b>${fmt(ent)}</b>.<br><b>${nuevos.length}</b> nuevos y ${movs.length - nuevos.length} ya estaban subidos${descartadas ? ` · ${descartadas} filas ignoradas (sin fecha o importe válidos)` : ''}.`
+    ? `<b>${movs.length}</b> movimientos del ${fechas[0].split('-').reverse().join('/')} al ${fechas[fechas.length - 1].split('-').reverse().join('/')}. Salidas: <b>${fmt(Math.abs(sal))}</b> · entradas: <b>${fmt(ent)}</b>.<br><b>${nuevos.length}</b> nuevos y ${movs.length - nuevos.length} ya estaban subidos${descartadas ? ` · ${descartadas} filas ignoradas (sin fecha o importe válidos)` : ''}.` +
+      (pendientes ? `<br>ℹ️ ${pendientes} movimiento${pendientes === 1 ? '' : 's'} pendiente${pendientes === 1 ? '' : 's'} (aún no cargado${pendientes === 1 ? '' : 's'}) sin importar: entrarán en el próximo extracto.` : '') +
+      (total !== null ? (Math.abs(sal + ent) === Math.abs(total) && sal + ent === total ? '<br>✅ La suma coincide con el total del extracto.' : `<br>⚠️ El total del extracto es ${fmt(total)} y la suma de lo leído ${fmt(sal + ent)}: revisa las columnas o el signo.`) : '')
     : 'No se ha reconocido ningún movimiento con estas columnas. Prueba a cambiarlas.';
   $('imp-tabla').innerHTML = movs.length ? '<table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th></tr></thead><tbody>' +
     movs.slice(0, 6).map((m) => `<tr><td>${m.fecha.split('-').reverse().join('/')}</td><td>${esc(limpiarConcepto(m.concepto).slice(0, 38))}</td><td class="${m.cents < 0 ? 'neg' : 'pos'}">${fmt(m.cents)}</td></tr>`).join('') + '</tbody></table>' : '';
