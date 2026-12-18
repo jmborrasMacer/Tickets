@@ -212,3 +212,7 @@ details label { margin-bottom: 8px; }
 
 .balance .inv { color: #7c3aed; }
 .acc-movs { grid-template-columns: 1fr 1fr; }
+
+.ent-fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.ent-fila small { display: block; color: var(--sub); }
+.ent-fila span { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }

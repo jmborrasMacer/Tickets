@@ -735,21 +735,20 @@ async function movAutomatico() {
 const IMP = { tipo: 'cuenta', tarjeta: null, cuentaSug: null, rows: null, mapa: null, nombreArchivo: '' };
 
 function pintarNombres() {
-  const cuentas = Array.isArray(S.meta.cuentas) && S.meta.cuentas.length ? S.meta.cuentas : ['Cuenta Bankinter'];
-  let lista = IMP.tipo === 'cuenta' ? cuentas.slice() : [...new Set([...S.cards, ...S.movs.filter((m) => m.origen === 'tarjeta').map((m) => m.cuenta)])];
-  const t = IMP.tarjeta;
-  if (IMP.tipo === 'tarjeta' && t) {
-    const ya = lista.find((c) => t.u4 && c.includes(t.u4));          // si ya hay una tarjeta con esas 4 cifras, se usa esa
-    if (!ya) lista.unshift(t.nombre); else lista.unshift(...lista.splice(lista.indexOf(ya), 1));
-  }
-  const cs = IMP.cuentaSug;
-  if (IMP.tipo === 'cuenta' && cs) {
-    const ya = lista.find((c) => c.includes(cs.u4));
-    if (!ya) lista.unshift(cs.nombre); else lista.unshift(...lista.splice(lista.indexOf(ya), 1));
-  }
-  $('imp-nombre').innerHTML = lista.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('') + '<option value="__nuevo">➕ Otro nombre…</option>';
+  const lista = entidadesDe(IMP.tipo);
+  $('imp-nombre').innerHTML = '<option value="">Elige la entidad…</option>' + lista.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('') + '<option value="__nuevo">➕ Nueva entidad…</option>';
+  $('imp-nombre').value = '';
   $('imp-nuevo').hidden = true;
-  $('imp-nuevo').placeholder = IMP.tipo === 'cuenta' ? 'Ej. Cuenta Bankinter' : 'Ej. Visa Bankinter';
+  $('imp-nuevo').value = '';
+  $('imp-nuevo').placeholder = IMP.tipo === 'cuenta' ? 'Ej. Banco Mediolanum' : 'Ej. Visa Bankinter 8346 (con las 4 últimas cifras)';
+  pasoArchivo();
+}
+// El paso 3 (elegir archivos) no se abre hasta que se ha elegido la entidad.
+function pasoArchivo() {
+  const ok = !!nombreImp();
+  $('imp-archivo').disabled = !ok;
+  $('imp-label').style.opacity = ok ? '' : '0.45';
+  $('imp-label').firstChild.textContent = ok ? '3. Elegir archivo o varios a la vez (.xlsx, .xls, .csv, .pdf)' : '3. Elegir archivo (primero elige la entidad arriba)';
 }
 const nombreImp = () => ($('imp-nombre').value === '__nuevo' ? $('imp-nuevo').value.trim() : $('imp-nombre').value);
 
@@ -760,11 +759,24 @@ function abrirImport() {
   abrirVista('import', 'vista-import');
 }
 
+// La detección solo avisa: la entidad y el tipo los decide siempre el usuario en los pasos 1 y 2.
+function avisoEntidadTxt(tarjeta, cuentaSug) {
+  const nombre = nombreImp();
+  if (tarjeta && IMP.tipo !== 'tarjeta') return ` ⚠️ Este archivo parece de una tarjeta (${tarjeta.nombre}), pero has elegido «Cuenta».`;
+  if (!tarjeta && cuentaSug && IMP.tipo !== 'cuenta') return ` ⚠️ Este archivo parece de una cuenta, pero has elegido «Tarjeta».`;
+  const sug = (tarjeta && tarjeta.nombre) || (cuentaSug && cuentaSug.nombre);
+  const u4 = (tarjeta && tarjeta.u4) || (cuentaSug && cuentaSug.u4);
+  if (sug && u4 && !nombre.includes(u4)) return ` ℹ️ El archivo indica «${sug}»; lo guardo en «${nombre}», que es lo que has elegido.${tarjeta ? ` Consejo: si añades «${u4}» al nombre de la tarjeta, los tickets se asignan solos.` : ''}`;
+  return '';
+}
+function avisoEntidad() { /* reservado */ }
+
 async function alElegirExtracto(input) {
   const todos = Array.from(input.files || []);
   const f = todos[0];
   input.value = '';
   if (!f) return;
+  if (!nombreImp()) { $('imp-info').textContent = 'Primero elige la entidad (paso 2).'; return; }
   if (todos.length > 1) { await importarVarios(todos); return; }
   $('imp-info').textContent = 'Leyendo ' + f.name + '…';
   $('imp-resultado').hidden = true;
@@ -774,18 +786,9 @@ async function alElegirExtracto(input) {
     IMP.mapa = detectarColumnas(IMP.rows);
     IMP.tarjeta = tarjetaDelExtracto(IMP.rows);
     IMP.cuentaSug = IMP.tarjeta ? null : cuentaDelExtracto(IMP.rows);
-    const esCuenta = !IMP.tarjeta && (!!IMP.cuentaSug || IMP.rows.slice(0, 5).some((r) => /movimientos de la cuenta/i.test(String(r[0] ?? ''))));
-    if (esCuenta && IMP.tipo !== 'cuenta') {              // «MOVIMIENTOS DE LA CUENTA ES16…»: es de la cuenta corriente
-      IMP.tipo = 'cuenta';
-      document.querySelectorAll('#imp-tipo button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === 'cuenta')));
-    }
-    if (IMP.tarjeta && IMP.tipo !== 'tarjeta') {          // el archivo dice que es de una tarjeta: se cambia solo
-      IMP.tipo = 'tarjeta';
-      document.querySelectorAll('#imp-tipo button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === 'tarjeta')));
-    }
-    pintarNombres();
+    avisoEntidad(f.name, IMP.tarjeta, IMP.cuentaSug);
     const ok = IMP.mapa.fecha >= 0 && (IMP.mapa.importe >= 0 || IMP.mapa.cargo >= 0 || IMP.mapa.abono >= 0);
-    $('imp-info').textContent = ok ? `${f.name}: ${IMP.rows.length} filas leídas.` : `${f.name}: no he podido reconocer las columnas. Elígelas a mano.`;
+    $('imp-info').textContent = (ok ? `${f.name}: ${IMP.rows.length} filas leídas.` : `${f.name}: no he podido reconocer las columnas. Elígelas a mano.`) + avisoEntidadTxt(IMP.tarjeta, IMP.cuentaSug);
     // en una tarjeta lo normal son compras: si la mayoría vienen en positivo, se invierte el signo
     let inv = false;
     if (IMP.tipo === 'tarjeta' && ok) {
@@ -866,7 +869,7 @@ async function importarExtracto() {
     const t = db.transaction(['movs', 'meta'], 'readwrite');
     nuevos.forEach((m) => t.objectStore('movs').put(m));
     if (IMP.tipo === 'cuenta') {
-      const cs = Array.isArray(S.meta.cuentas) ? S.meta.cuentas.slice() : ['Cuenta Bankinter'];
+      const cs = Array.isArray(S.meta.cuentas) ? S.meta.cuentas.slice() : [];
       if (!cs.includes(nombre)) cs.push(nombre);
       t.objectStore('meta').put({ k: 'cuentas', v: cs });
       t.objectStore('meta').put({ k: 'metaMod', v: modAjustes('cuentas') });
@@ -876,6 +879,7 @@ async function importarExtracto() {
     }
     await done(t);
     await cargarTodo();
+    await registrarEntidad(nombre, IMP.tipo);
     const r = await conciliar();
     avisarSync();
     const rev = porRevisar().length;
@@ -917,7 +921,7 @@ function renderLote() {
   LOTE.grupos = [...gg, ...gi];
   const nmov = (l) => l.reduce((a, g) => a + g.n, 0), tot = (l) => l.reduce((a, g) => a + g.total, 0);
   $('lote-info').textContent = LOTE.grupos.length
-    ? `Sin categoría: ${nmov(gg)} gastos (${fmt(tot(gg))}) en ${gg.length} grupos y ${nmov(gi)} ingresos (${fmt(tot(gi))}) en ${gi.length} grupos, de mayor a menor importe. Elige qué es cada grupo: se aplica a todos sus movimientos y la app lo recuerda para los próximos extractos.`
+    ? `Estos movimientos aún no tienen categoría y están agrupados por comercio, de mayor a menor importe. Elige qué es cada comercio y se aplica a todos sus movimientos (y a los de los próximos extractos). Sin categoría: ${nmov(gg)} gastos (${fmt(tot(gg))}) en ${gg.length} grupos y ${nmov(gi)} ingresos (${fmt(tot(gi))}) en ${gi.length} grupos, de mayor a menor importe.`
     : '🎉 No queda nada sin categoría.';
   const opts = (cats) => cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   const fila = (g, i) => {
@@ -948,32 +952,13 @@ async function asignarGrupo(i, val) {
   renderMovs();
 }
 
-// Cambia la entidad (banco, cuenta o tarjeta) de los movimientos que se están viendo (mes y pestaña actuales).
-async function cambiarEntidadLista() {
-  const lista = S.movs.filter((m) => m.fecha.startsWith(MV.mes) && (MV.tab === 'todos' || m.origen === MV.tab));
-  if (!lista.length) { toast('No hay movimientos en la lista'); return; }
-  const actuales = [...new Set(lista.map((m) => m.cuenta))].join(', ');
-  const nuevo = (window.prompt(`Los ${lista.length} movimientos de ${mesLargo(MV.mes)} que ves ahora están en: ${actuales}.\n\n¿A qué entidad los muevo? (por ejemplo «Banco Mediolanum»)`, '') || '').trim();
-  if (!nuevo) return;
-  const ahora = new Date().toISOString();
-  const t = db.transaction('movs', 'readwrite');
-  lista.forEach((m) => t.objectStore('movs').put({ ...m, cuenta: nuevo, modificado: ahora }));
-  await done(t);
-  const cs = Array.isArray(S.meta.cuentas) ? S.meta.cuentas : [];
-  if (!cs.includes(nuevo) && lista.some((m) => m.origen === 'cuenta')) await setMeta('cuentas', [...cs, nuevo]);
-  await cargarTodo();
-  avisarSync();
-  renderMovs();
-  toast(`${lista.length} movimientos movidos a «${nuevo}»`);
-}
-
 async function reclasificarTodo() {
   const antes = S.movs.filter((m) => !m.categoria && m.tipo === 'gasto').length;
   const r = await conciliar();
   avisarSync();
   const despues = S.movs.filter((m) => !m.categoria && m.tipo === 'gasto').length;
   renderMovs();
-  toast(`Reclasificado: ${r.cambios} movimientos cambiados. Sin categoría: ${antes} → ${despues}. Los corregidos a mano no se tocan.`, 6000);
+  toast(`Hecho: ${r.cambios} movimientos cambiados. Sin categoría: ${antes} → ${despues}. Los que corregiste a mano no se tocan.`, 6000);
 }
 
 /* ---------- importar varios archivos de golpe ---------- */
@@ -982,21 +967,16 @@ async function importarVarios(files) {
   const ahora = new Date().toISOString();
   const lineas = [];
   let nuevosTotal = 0;
-  const cuentas = Array.isArray(S.meta.cuentas) && S.meta.cuentas.length ? S.meta.cuentas : ['Cuenta Bankinter'];
+  const cuentas = Array.isArray(S.meta.cuentas) ? S.meta.cuentas.slice() : [];
   for (const f of files) {
     $('imp-info').textContent = `Leyendo ${f.name}…`;
     try {
       const rows = await leerArchivoFilas(f);
       const mapa = detectarColumnas(rows);
       if (!(mapa.fecha >= 0 && (mapa.importe >= 0 || mapa.cargo >= 0 || mapa.abono >= 0))) { lineas.push(`⚠️ ${f.name}: no reconozco las columnas. Súbelo suelto para elegirlas a mano.`); continue; }
+      const tipo = IMP.tipo;                       // el tipo y la entidad los has elegido tú, valen para todos los archivos
+      const nombre = nombreImp();
       const tj = tarjetaDelExtracto(rows);
-      const tipo = tj ? 'tarjeta' : (cuentaDelExtracto(rows) || rows.slice(0, 5).some((r) => /movimientos de la cuenta/i.test(String(r[0] ?? ''))) ? 'cuenta' : IMP.tipo);
-      let nombre;
-      if (tipo === 'tarjeta') nombre = (tj && (S.cards.find((c) => tj.u4 && c.includes(tj.u4)) || tj.nombre)) || nombreImp() || 'Tarjeta';
-      else {
-        const cs = cuentaDelExtracto(rows);
-        nombre = cs ? (cuentas.find((c) => c.includes(cs.u4)) || cs.nombre) : ((IMP.tipo === 'cuenta' && nombreImp()) || cuentas[0]);
-      }
       let inv = false;
       if (tipo === 'tarjeta') { const t = extraerMovs(rows, mapa, false).movs; inv = t.filter((x) => x.cents > 0).length > t.length / 2; }
       const { movs, pendientes } = extraerMovs(rows, mapa, inv);
@@ -1012,8 +992,9 @@ async function importarVarios(files) {
         if (tipo === 'cuenta' && !cuentas.includes(nombre)) { cuentas.push(nombre); await setMeta('cuentas', cuentas.slice()); }
         if (tipo === 'tarjeta' && !S.cards.includes(nombre)) await setMeta('tarjetas', [...S.cards, nombre]);
       }
+      await registrarEntidad(nombre, tipo);
       nuevosTotal += nuevos.length;
-      lineas.push(`✅ ${f.name} (${tipo === 'tarjeta' ? '💳' : '🏦'} ${nombre}): ${nuevos.length} nuevos de ${movs.length}${pendientes ? ` · ${pendientes} pendientes sin importar` : ''}`);
+      lineas.push(`✅ ${f.name} (${tipo === 'tarjeta' ? '💳' : '🏦'} ${nombre}): ${nuevos.length} nuevos de ${movs.length}${pendientes ? ` · ${pendientes} pendientes sin importar` : ''}${avisoEntidadTxt(tj, cuentaDelExtracto(rows))}`);
     } catch (e) { lineas.push(`⚠️ ${f.name}: ${e && e.message ? e.message : e}`); }
   }
   await cargarTodo();
@@ -1036,6 +1017,121 @@ function abrirLote() {
   abrirVista('lote', 'vista-lote');
 }
 
+
+
+/* ---------- mantenimiento de entidades bancarias ---------- */
+const bajaEnt = (n) => { const b = (S.meta.entBajas || {})[n]; return !!b && b.vivo === false; };
+
+// Lista de entidades de un tipo: las dadas de alta + las que ya tienen movimientos, sin las dadas de baja.
+function entidadesDe(tipo) {
+  const base = tipo === 'cuenta'
+    ? [...(S.meta.cuentas || []), ...S.movs.filter((m) => m.origen === 'cuenta').map((m) => m.cuenta)]
+    : [...S.cards.filter((c) => c !== 'Tarjeta principal' || S.movs.some((m) => m.cuenta === c) || S.tickets.some((t) => t.tarjeta === c)), ...S.movs.filter((m) => m.origen === 'tarjeta').map((m) => m.cuenta)];
+  return [...new Set(base.filter(Boolean))].filter((n) => !bajaEnt(n)).sort((a, b) => a.localeCompare(b, 'es'));
+}
+
+async function setEntidades(tipo, lista, cambiosBajas) {
+  if (cambiosBajas) await setMeta('entBajas', { ...(S.meta.entBajas || {}), ...cambiosBajas });
+  await setMeta(tipo === 'cuenta' ? 'cuentas' : 'tarjetas', lista);
+}
+
+// Da de alta una entidad (o la «resucita» si se había dado de baja).
+async function registrarEntidad(nombre, tipo) {
+  nombre = String(nombre || '').trim();
+  if (!nombre) return;
+  const lista = tipo === 'cuenta' ? (S.meta.cuentas || []) : S.cards;
+  const ahora = new Date().toISOString();
+  if (!lista.includes(nombre) || bajaEnt(nombre)) await setEntidades(tipo, lista.includes(nombre) ? lista : [...lista, nombre], bajaEnt(nombre) || (S.meta.entBajas || {})[nombre] ? { [nombre]: { t: ahora, vivo: true } } : null);
+}
+
+function filasEntidades() {
+  const out = [];
+  for (const tipo of ['cuenta', 'tarjeta']) {
+    for (const n of entidadesDe(tipo)) out.push({ n, tipo, movs: S.movs.filter((m) => m.cuenta === n).length, tickets: tipo === 'tarjeta' ? S.tickets.filter((t) => t.tarjeta === n).length : 0 });
+  }
+  return out;
+}
+
+function pintarEntidades() {
+  const filas = filasEntidades();
+  $('ent-lista').innerHTML = filas.length ? filas.map((f, i) =>
+    `<div class="ent-fila"><div><b>${f.tipo === 'cuenta' ? '🏦' : '💳'} ${esc(f.n)}</b><small>${f.tipo === 'cuenta' ? 'Cuenta' : 'Tarjeta'} · ${f.movs} movimiento${f.movs === 1 ? '' : 's'}${f.tickets ? ` · ${f.tickets} ticket${f.tickets === 1 ? '' : 's'}` : ''}</small></div>` +
+    `<span><button class="enlace" data-ent-accion="renombrar" data-i="${i}">✏️ Renombrar</button><button class="enlace" data-ent-accion="borrar" data-i="${i}">🗑️ Borrar</button></span></div>`).join('')
+    : '<p class="nota">Todavía no hay entidades. Se crean al subir un extracto, o añádelas aquí.</p>';
+  ENT.filas = filas;
+}
+const ENT = { filas: [], borrando: null };
+
+async function crearEntidad() {
+  const nombre = $('ent-nueva').value.trim();
+  const tipo = $('ent-nueva-tipo').value;
+  if (!nombre) { toast('Escribe el nombre de la entidad'); return; }
+  if (entidadesDe(tipo).includes(nombre)) { toast('Esa entidad ya existe'); return; }
+  await registrarEntidad(nombre, tipo);
+  $('ent-nueva').value = '';
+  pintarEntidades();
+  toast(`«${nombre}» añadida`);
+}
+
+async function renombrarEntidad(f) {
+  const nuevo = (window.prompt(`Nuevo nombre para «${f.n}»:\n(se cambia también en sus ${f.movs} movimientos${f.tickets ? ` y ${f.tickets} tickets` : ''} y en tus demás dispositivos)`, f.n) || '').trim();
+  if (!nuevo || nuevo === f.n) return;
+  const existe = entidadesDe(f.tipo).includes(nuevo);
+  if (existe && !window.confirm(`Ya existe «${nuevo}». ¿Juntar «${f.n}» con ella?`)) return;
+  const ahora = new Date().toISOString();
+  const t = db.transaction(['movs', 'tickets'], 'readwrite');
+  S.movs.filter((m) => m.cuenta === f.n).forEach((m) => t.objectStore('movs').put({ ...m, cuenta: nuevo, modificado: ahora }));
+  if (f.tipo === 'tarjeta') S.tickets.filter((x) => x.tarjeta === f.n).forEach((x) => t.objectStore('tickets').put({ ...x, tarjeta: nuevo, modificado: ahora }));
+  await done(t);
+  const lista = f.tipo === 'cuenta' ? (S.meta.cuentas || []) : S.cards;
+  await setEntidades(f.tipo, [...new Set([...lista.filter((n) => n !== f.n), nuevo])], { [f.n]: { t: ahora, vivo: false }, [nuevo]: { t: ahora, vivo: true } });
+  await cargarTodo();
+  avisarSync();
+  pintarEntidades();
+  renderLista();
+  toast(`«${f.n}» ahora se llama «${nuevo}»`);
+}
+
+function abrirBorrarEntidad(f) {
+  ENT.borrando = f;
+  const otras = entidadesDe(f.tipo).filter((n) => n !== f.n);
+  $('ent-panel-titulo').textContent = `Borrar «${f.n}»`;
+  $('ent-panel-texto').textContent = f.movs || f.tickets
+    ? `Tiene ${f.movs} movimientos${f.tickets ? ` y ${f.tickets} tickets` : ''}. ¿Qué hago con ellos?`
+    : 'No tiene movimientos. Se quitará de la lista.';
+  $('ent-panel-destino').innerHTML = (f.movs || f.tickets ? `<option value="">${f.movs ? 'Borrar también sus movimientos (se hace una copia antes)' : 'Dejar sus tickets como están'}</option>` : '<option value="">Quitar de la lista</option>') +
+    otras.map((n) => `<option value="${esc(n)}">Moverlos a «${esc(n)}»</option>`).join('');
+  $('ent-panel').hidden = false;
+  $('ent-panel').scrollIntoView({ block: 'center' });
+}
+
+async function confirmarBorrarEntidad() {
+  const f = ENT.borrando; if (!f) return;
+  const destino = $('ent-panel-destino').value;
+  $('ent-panel-ok').disabled = true;
+  try {
+    const ahora = new Date().toISOString();
+    if (destino) {
+      const t = db.transaction(['movs', 'tickets'], 'readwrite');
+      S.movs.filter((m) => m.cuenta === f.n).forEach((m) => t.objectStore('movs').put({ ...m, cuenta: destino, modificado: ahora }));
+      if (f.tipo === 'tarjeta') S.tickets.filter((x) => x.tarjeta === f.n).forEach((x) => t.objectStore('tickets').put({ ...x, tarjeta: destino, modificado: ahora }));
+      await done(t);
+    } else if (f.movs) {
+      descargar(await construirCopia(), `copia-antes-de-borrar-${hoy()}.json`);
+      await Sync.reiniciar({ id: 'r' + Date.now(), t: new Date().toISOString(), alcance: 'entidad', entidad: f.n, reglas: false });
+    }
+    const lista = f.tipo === 'cuenta' ? (S.meta.cuentas || []) : S.cards;
+    await setEntidades(f.tipo, lista.filter((n) => n !== f.n), { [f.n]: { t: new Date().toISOString(), vivo: false } });
+    await cargarTodo();
+    avisarSync();
+    toast(`«${f.n}» borrada`);
+  } catch (e) { toast('No se pudo borrar: ' + (e && e.message ? e.message : e), 7000); }
+  $('ent-panel').hidden = true;
+  $('ent-panel-ok').disabled = false;
+  ENT.borrando = null;
+  pintarEntidades();
+  renderLista();
+}
 
 /* ---------- borrar y empezar de nuevo ---------- */
 const RS = { copia: false, ocupado: false };
@@ -1086,6 +1182,10 @@ function enlazarBancos() {
   $('btn-movs').onclick = () => { MV.mes = S.month || mesActual(); MV.tab = 'todos'; abrirVista('movs', 'vista-movs'); renderMovs(); };
   $('movs-cerrar').onclick = cerrarVista;
   $('movs-subir').onclick = abrirImport;
+  $('ent-nueva-btn').onclick = crearEntidad;
+  $('ent-lista').onclick = (e) => { const b = e.target.closest('button[data-ent-accion]'); if (!b) return; const f = ENT.filas[Number(b.dataset.i)]; if (!f) return; if (b.dataset.entAccion === 'renombrar') renombrarEntidad(f); else abrirBorrarEntidad(f); };
+  $('ent-panel-ok').onclick = confirmarBorrarEntidad;
+  $('ent-panel-cancel').onclick = () => { $('ent-panel').hidden = true; ENT.borrando = null; };
   $('rs-alcance').onchange = pintarReinicio;
   $('rs-entidad').onchange = pintarReinicio;
   $('rs-texto').oninput = pintarReinicio;
@@ -1097,7 +1197,6 @@ function enlazarBancos() {
   $('movs-lote').onclick = abrirLote;
   $('home-lote').onclick = abrirLote;
   $('movs-reclas').onclick = reclasificarTodo;
-  $('movs-entidad').onclick = cambiarEntidadLista;
   $('lote-cerrar').onclick = cerrarVista;
   $('lote-lista').onchange = (e) => { const sel = e.target.closest('select[data-i]'); if (sel) asignarGrupo(Number(sel.dataset.i), sel.value); };
   $('movs-ant').onclick = () => { MV.mes = ymSumar(MV.mes, -1); renderMovs(); };
@@ -1116,8 +1215,8 @@ function enlazarBancos() {
     pintarNombres();
     if (IMP.rows) actualizarPrevia();
   };
-  $('imp-nombre').onchange = () => { $('imp-nuevo').hidden = $('imp-nombre').value !== '__nuevo'; if (IMP.rows) actualizarPrevia(); };
-  $('imp-nuevo').oninput = () => { if (IMP.rows) actualizarPrevia(); };
+  $('imp-nombre').onchange = () => { $('imp-nuevo').hidden = $('imp-nombre').value !== '__nuevo'; pasoArchivo(); if (IMP.rows) actualizarPrevia(); };
+  $('imp-nuevo').oninput = () => { pasoArchivo(); if (IMP.rows) actualizarPrevia(); };
   $('imp-archivo').onchange = (e) => alElegirExtracto(e.target);
   const col = (id, clave, multi) => { $(id).onchange = (e) => { const v = Number(e.target.value); if (multi) IMP.mapa.concepto = v >= 0 ? [v] : []; else IMP.mapa[clave] = v; actualizarPrevia(); }; };
   col('imp-c-fecha', 'fecha'); col('imp-c-concepto', 'concepto', true); col('imp-c-importe', 'importe'); col('imp-c-cargo', 'cargo'); col('imp-c-abono', 'abono');

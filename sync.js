@@ -12,8 +12,8 @@ const FB_CONFIG = {
   appId: '1:186731706871:web:d03d550ac7a549b7cc16f2'
 };
 const CORREO_PERMITIDO = 'xemabn@gmail.com';
-const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
-const APP_V = 'v25';
+const SYNC_KEYS = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas', 'entBajas'];
+const APP_V = 'v27';
 const FOTO_MAX = 900 * 1024; // un documento de Firestore admite 1 MiB
 
 /* ---------- adaptador sobre Firebase (se puede sustituir en pruebas) ---------- */
@@ -179,7 +179,7 @@ const Sync = (() => {
     if (ev.alcance === 'todo') {
       const tks = await req(t.objectStore('tickets').getAll());
       tks.filter(viejo).forEach((tk) => { t.objectStore('tickets').delete(tk.id); t.objectStore('fotos').delete(tk.id); });
-      ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'borrados', 'metaMod', 'ultimaTarjeta', 'syncPush', 'syncPull', 'syncPullM', 'syncCompleta14'].forEach((k) => t.objectStore('meta').delete(k));
+      ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'entBajas', 'borrados', 'metaMod', 'ultimaTarjeta', 'syncPush', 'syncPull', 'syncPullM', 'syncCompleta14'].forEach((k) => t.objectStore('meta').delete(k));
     }
     if (ev.reglas || ev.alcance === 'todo') t.objectStore('meta').delete('reglas');
     const lista = [...(S.meta.reinicios || []).filter((e) => e.id !== ev.id), ev].slice(-30);
@@ -240,13 +240,23 @@ const Sync = (() => {
     // antigua, de modo que se suben si la nube no los tiene y, si otro dispositivo ya los cambió, gana el de la nube.
     SYNC_KEYS.forEach((k) => { if (S.meta[k] !== undefined && !mm[k]) mm[k] = '1970-01-01T00:00:00.000Z'; });
     const ta = db.transaction('meta', 'readwrite');
+    // Entidades dadas de baja o de alta: se juntan las de los dos dispositivos y gana, para cada nombre, la más reciente.
+    const mergeBajas = (x, z) => { const o = { ...(x || {}) }; for (const [k, v] of Object.entries(z || {})) if (v && typeof v.t === 'string' && (!o[k] || o[k].t < v.t)) o[k] = v; return o; };
+    let remotoBajas = {};
+    const rb = ajustes.find((a) => a.id === 'entBajas' && typeof a.v === 'string');
+    if (rb) { try { remotoBajas = JSON.parse(rb.v) || {}; } catch (_) { /* dato dañado */ } }
+    const bajasM = mergeBajas(S.meta.entBajas, remotoBajas);
+    const cn = (x) => JSON.stringify(Object.fromEntries(Object.entries(x || {}).sort()));
+    if (cn(bajasM) !== cn(S.meta.entBajas || {})) { ta.objectStore('meta').put({ k: 'entBajas', v: bajasM }); mm.entBajas = new Date().toISOString(); cambios++; }
+    const baja = (n) => !!bajasM[n] && bajasM[n].vivo === false;
     for (const a of ajustes) {
+      if (a.id === 'entBajas') continue;
       if (!SYNC_KEYS.includes(a.id) || typeof a.modificado !== 'string' || typeof a.v !== 'string') continue;
       if (a.modificado > (mm[a.id] || '')) {
         try {
           let v = JSON.parse(a.v);
           // tarjetas y cuentas: se juntan las listas de los dos dispositivos para no perder ningún nombre
-          if ((a.id === 'tarjetas' || a.id === 'cuentas') && Array.isArray(v) && Array.isArray(S.meta[a.id])) v = [...new Set([...v, ...S.meta[a.id]])];
+          if ((a.id === 'tarjetas' || a.id === 'cuentas') && Array.isArray(v) && Array.isArray(S.meta[a.id])) v = [...new Set([...v, ...S.meta[a.id]])].filter((n) => !baja(n));
           if (a.id === 'reglas' && v && typeof v === 'object' && !Array.isArray(v)) v = { ...(S.meta.reglas || {}), ...v };
           const canon = (x) => JSON.stringify(Array.isArray(x) ? [...x].sort() : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).sort()) : x);
           const distinta = canon(v) !== canon(JSON.parse(a.v));
@@ -258,6 +268,11 @@ const Sync = (() => {
     ta.objectStore('meta').put({ k: 'syncPull', v: maxSync });
     await done(ta);
     await cargarTodo();
+    // quita de las listas locales las entidades que otro dispositivo ha dado de baja
+    for (const k of ['cuentas', 'tarjetas']) {
+      const l = S.meta[k], bj = S.meta.entBajas || {};
+      if (Array.isArray(l)) { const f = l.filter((n) => !(bj[n] && bj[n].vivo === false)); if (f.length !== l.length) { await setMeta(k, f); cambios++; } }
+    }
     cambios += await bajarMovs();
     return cambios;
   }

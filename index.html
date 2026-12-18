@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=25">
+<link rel="stylesheet" href="style.css?v=27">
 </head>
 <body>
 
@@ -169,6 +169,24 @@
     <p class="nota">Restaurar añade los tickets de la copia que no existan ya en este móvil; no borra nada.</p>
   </div>
 
+  <div class="bloque" id="bloque-entidades">
+    <h2>🏦 Entidades bancarias</h2>
+    <p class="nota">Las cuentas y tarjetas de las que subes movimientos. Esta lista es la que sale al elegir la entidad en «Subir movimientos» y se comparte con tus demás dispositivos.</p>
+    <div id="ent-lista"></div>
+    <div id="ent-panel" class="aviso" hidden>
+      <b id="ent-panel-titulo"></b>
+      <p id="ent-panel-texto" class="nota"></p>
+      <select id="ent-panel-destino"></select>
+      <div class="acc-movs"><button id="ent-panel-ok" class="peligro">Borrar</button><button id="ent-panel-cancel" class="btn sec">Cancelar</button></div>
+    </div>
+    <label>Añadir una entidad
+      <input id="ent-nueva" type="text" placeholder="Ej. Banco Mediolanum, Visa Bankinter 8346">
+    </label>
+    <select id="ent-nueva-tipo"><option value="cuenta">🏦 Cuenta</option><option value="tarjeta">💳 Tarjeta</option></select>
+    <button id="ent-nueva-btn" class="btn">➕ Añadir entidad</button>
+    <p class="nota">Si cambias el nombre de una entidad, no vuelvas a subir después el mismo extracto: se duplicaría.</p>
+  </div>
+
   <div class="bloque" id="bloque-reinicio">
     <h2>⚠️ Borrar y empezar de nuevo</h2>
     <p class="nota">Si se te ha liado todo, aquí puedes borrar y volver a subir los extractos. Se borra en este dispositivo, en la nube y en tus demás dispositivos (el móvil no lo volverá a traer).</p>
@@ -239,13 +257,15 @@
   <div id="movs-tabs" class="seg">
     <button data-tab="todos" aria-pressed="true">Todos</button><button data-tab="cuenta" aria-pressed="false">Cuenta</button><button data-tab="tarjeta" aria-pressed="false">Tarjeta</button><button data-tab="revisar" aria-pressed="false">Por revisar</button>
   </div>
-  <div class="acc-movs"><button id="movs-lote" class="primario">🗂️ Clasificar por grupos</button><button id="movs-reclas" class="btn sec">🔁 Reclasificar todo</button><button id="movs-entidad" class="btn sec">🏷️ Cambiar entidad…</button></div>
+  <div class="acc-movs"><button id="movs-lote" class="primario">🗂️ Clasificar por comercio</button></div>
+  <p class="nota">Asigna una categoría a todos los movimientos del mismo comercio de una vez. La app lo recuerda para los próximos extractos.</p>
+  <p class="nota"><button id="movs-reclas" class="enlace">🔁 Aplicar lo aprendido a todo</button> Vuelve a clasificar los movimientos antiguos con lo que ya has enseñado (no toca los que cambiaste a mano). Se hace solo al subir o clasificar; úsalo solo si no ves cambios.</p>
   <p id="movs-resumen" class="nota"></p>
   <div id="movs-lista" class="lista"></div>
 </section>
 
 <section id="vista-lote" class="vista" hidden>
-  <header class="barra"><button id="lote-cerrar" class="icono" aria-label="Volver">←</button><h1>Clasificar por grupos</h1></header>
+  <header class="barra"><button id="lote-cerrar" class="icono" aria-label="Volver">←</button><h1>Clasificar por comercio</h1></header>
   <div class="bloque">
     <p id="lote-info" class="nota"></p>
     <div id="lote-lista"></div>
@@ -256,10 +276,11 @@
   <header class="barra"><button id="import-cerrar" class="icono" aria-label="Volver">←</button><h1>Subir movimientos</h1></header>
   <div class="bloque">
     <p class="nota">Sube el extracto en Excel, CSV o PDF tal como lo descargas del banco. Si subes el mismo periodo dos veces, no se duplica nada.</p>
+    <p class="nota"><b>1.</b> ¿De qué es el extracto?</p>
     <div id="imp-tipo" class="seg"><button data-t="cuenta" aria-pressed="true">🏦 Cuenta corriente</button><button data-t="tarjeta" aria-pressed="false">💳 Tarjeta</button></div>
-    <label>Entidad (banco, cuenta o tarjeta)<select id="imp-nombre"></select></label>
+    <label>2. ¿De qué entidad es? (banco o tarjeta)<select id="imp-nombre"></select></label>
     <input id="imp-nuevo" type="text" hidden>
-    <label class="archivo primario">Elegir archivo o varios a la vez (.xlsx, .xls, .csv, .pdf)<input id="imp-archivo" type="file" multiple accept=".xlsx,.xls,.csv,.txt,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+    <label id="imp-label" class="archivo primario">3. Elegir archivo o varios a la vez (.xlsx, .xls, .csv, .pdf)<input id="imp-archivo" type="file" multiple accept=".xlsx,.xls,.csv,.txt,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
     <p id="imp-info" class="nota"></p>
   </div>
   <div id="imp-previa" class="bloque" hidden>

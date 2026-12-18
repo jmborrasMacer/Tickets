@@ -110,7 +110,7 @@ async function cargarTodo() {
   S.inversiones = construirInversiones();
 }
 
-const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
+const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas', 'entBajas'];
 // Anota cuándo se cambió cada ajuste, para que la sincronización sepa cuál es el más reciente.
 const modAjustes = (...ks) => { const m = { ...(S.meta.metaMod || {}) }; const ahora = new Date().toISOString(); ks.forEach((k) => { m[k] = ahora; }); return m; };
 const avisarSync = () => { if (window.Sync) Sync.cambio(); };
@@ -234,7 +234,7 @@ function renderLista() {
   }
   const sinCat = S.movs.length ? gruposLote(false).length + gruposLote(true).length : 0;
   $('home-lote').hidden = !sinCat;
-  $('home-lote').textContent = `🗂️ Clasificar ${sinCat} grupo${sinCat === 1 ? '' : 's'} sin categoría`;
+  $('home-lote').textContent = `🗂️ Clasificar ${sinCat} comercio${sinCat === 1 ? '' : 's'} sin categoría`;
 
   // gráfico de gasto por categoría
   const conPres = !!S.month && Object.keys(S.pres.cats).length > 0;
@@ -656,6 +656,7 @@ async function pintarAjustes() {
   prepararCopia();
   if (window.Sync) Sync.pintar();
   if (window.pintarReinicio) pintarReinicio();
+  if (window.pintarEntidades) pintarEntidades();
   $('pres-total').value = S.pres.total ? centsATexto(S.pres.total) : '';
   $('pres-cats').innerHTML = S.cats.map((c) => `<label class="pres-cat"><span>${icono(c)} ${esc(c)}</span><input type="text" inputmode="decimal" data-cat="${esc(c)}" placeholder="—" value="${S.pres.cats[c] ? centsATexto(S.pres.cats[c]) : ''}"></label>`).join('');
   $('ed-categorias').value = S.cats.join('\n');
