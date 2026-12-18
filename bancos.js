@@ -423,6 +423,8 @@ async function conciliar() {
   // 4) categoría sugerida para los gastos sin categorizar
   for (const m of auto) if (m.tipo === 'gasto' && !m.catManual && !m.ticketId) m.categoria = adivinarCategoria(m.concepto);
 
+  for (const m of auto) if (m.tipo === 'ingreso' && !m.catManual) m.categoria = adivinarCategoriaIng(m.concepto);
+
   // guarda solo lo que ha cambiado
   const cambios = movs.filter((m) => { const o = S.movs.find((x) => x.id === m.id); return o && !iguales(o, m); });
   if (cambios.length) {
@@ -445,6 +447,34 @@ function construirItems() {
     });
   }
   return out;
+}
+
+// Ingresos: movimientos de la cuenta clasificados como ingreso (no cuentan traspasos, cargos de tarjeta ni ignorados).
+function construirIngresos() {
+  return S.movs.filter((m) => m.tipo === 'ingreso' && m.cents > 0).map((m) => ({
+    id: m.id, tipo: 'mov', canal: m.origen, fecha: m.fecha, comercio: limpiarConcepto(m.concepto), cents: m.cents,
+    categoria: m.categoria || '', tarjeta: m.cuenta, nota: '', creado: m.creado, tieneFoto: false
+  }));
+}
+
+const DEF_CATS_ING = ['Nómina', 'Pensión o prestación', 'Alquileres', 'Intereses y dividendos', 'Devoluciones', 'Otros ingresos'];
+function catsIngreso() {
+  const extra = [...new Set(S.movs.filter((m) => m.tipo === 'ingreso' && m.categoria).map((m) => m.categoria))];
+  return [...DEF_CATS_ING, ...extra.filter((c) => !DEF_CATS_ING.includes(c))];
+}
+const CAT_ING = [
+  [/nomina|salario|sueldo|paga extra|retribucion/, 'Nómina'],
+  [/pension|prestacion|\bsepe\b|\binss\b|desempleo|subsidio|ayuda/, 'Pensión o prestación'],
+  [/alquiler|arrendamiento|renta\b/, 'Alquileres'],
+  [/interes|dividend|cupon|rendimiento/, 'Intereses y dividendos'],
+  [/devoluc|reembolso|hacienda|aeat|agencia tributaria|abono compra/, 'Devoluciones']
+];
+function adivinarCategoriaIng(concepto) {
+  const regla = reglaDe(concepto);
+  if (regla && regla.ci) return regla.ci;
+  const t = norm(concepto) + ' ' + norm(limpiarConcepto(concepto));
+  for (const [re, c] of CAT_ING) if (re.test(t)) return c;
+  return '';
 }
 
 /* ---------- por revisar ---------- */
@@ -528,15 +558,20 @@ function abrirMov(id) {
   $('mov-tipo-ayuda').textContent = m.origen === 'cuenta'
     ? (pareceTarjeta ? 'Parece el recibo mensual de la tarjeta: se propone «Cargo mensual de la tarjeta». Pulsa Guardar para confirmarlo.' : '«Cargo mensual de la tarjeta»: el recibo que la cuenta paga por la tarjeta. No cuenta como gasto, porque las compras ya están en los movimientos de la tarjeta. «Traspaso propio»: dinero entre tus cuentas.')
     : '';
-  const cats = [...new Set([...S.cats, ...(m.categoria ? [m.categoria] : [])])];
-  $('mov-cat').innerHTML = '<option value="">Sin categoría</option>' + cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  $('mov-cat').value = m.categoria || '';
+  pintarCatsMov($('mov-tipo').value, m.categoria || '');
   const t = m.ticketId ? S.tickets.find((x) => x.id === m.ticketId) : null;
   $('mov-ticket').hidden = !t;
   $('mov-ver-ticket').hidden = !t;
   if (t) $('mov-ticket').innerHTML = `✅ Conciliado con el ticket de <b>${esc(t.comercio)}</b> (${fmt(t.cents)}, ${esc(t.fecha.split('-').reverse().join('/'))}). Solo cuenta una vez en tus gastos.`;
   $('mov-auto').hidden = !m.manual && !m.catManual;
   abrirVista('mov', 'vista-mov');
+}
+
+function pintarCatsMov(tipo, valor) {
+  const base = tipo === 'ingreso' ? catsIngreso() : S.cats;
+  const cats = [...new Set([...base, ...(valor ? [valor] : [])])];
+  $('mov-cat').innerHTML = '<option value="">Sin categoría</option>' + cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  $('mov-cat').value = valor || '';
 }
 
 async function guardarMov() {
@@ -556,8 +591,11 @@ async function guardarMov() {
   const k = claveConcepto(m.concepto);
   if (k) {
     const rg = { ...(S.meta.reglas || {}) };
-    if (m.origen === 'cuenta' && (tipo === 'traspaso' || tipo === 'ignorar')) rg[k] = { t: tipo };
-    else if (tipo === 'gasto' && cat && m.catManual) rg[k] = { c: cat };
+    const base = { ...(rg[k] || {}) };
+    delete base.t;
+    if (m.origen === 'cuenta' && (tipo === 'traspaso' || tipo === 'ignorar')) rg[k] = { ...base, t: tipo };
+    else if (tipo === 'gasto' && cat && m.catManual) rg[k] = { ...base, c: cat };
+    else if (tipo === 'ingreso' && cat && m.catManual) rg[k] = { ...base, ci: cat };
     if (rg[k] !== (S.meta.reglas || {})[k]) await setMeta('reglas', rg);
   }
   await cargarTodo();
@@ -738,40 +776,47 @@ async function importarExtracto() {
 /* ---------- clasificar por grupos ---------- */
 const LOTE = { grupos: [] };
 
-function gruposLote() {
+function gruposLote(ing) {
   const g = new Map();
   for (const m of S.movs) {
-    if (m.tipo !== 'gasto' || m.ticketId || m.categoria || m.catManual) continue;
+    if (m.tipo !== (ing ? 'ingreso' : 'gasto') || m.ticketId || m.categoria || m.catManual) continue;
     const k = claveConcepto(m.concepto) || '(sin nombre)';
     let x = g.get(k);
-    if (!x) { x = { k, n: 0, total: 0, nombres: new Map(), origenes: new Set() }; g.set(k, x); }
+    if (!x) { x = { k, ing: !!ing, n: 0, total: 0, nombres: new Map(), origenes: new Set() }; g.set(k, x); }
     const nom = limpiarConcepto(m.concepto);
-    x.n++; x.total += -m.cents; x.origenes.add(m.origen); x.nombres.set(nom, (x.nombres.get(nom) || 0) + 1);
+    x.n++; x.total += ing ? m.cents : -m.cents; x.origenes.add(m.origen); x.nombres.set(nom, (x.nombres.get(nom) || 0) + 1);
   }
   return [...g.values()].sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
 }
 
 function renderLote() {
-  LOTE.grupos = gruposLote();
-  const tot = LOTE.grupos.reduce((a, g) => a + g.total, 0);
-  const nmov = LOTE.grupos.reduce((a, g) => a + g.n, 0);
+  const gg = gruposLote(false), gi = gruposLote(true);
+  LOTE.grupos = [...gg, ...gi];
+  const nmov = (l) => l.reduce((a, g) => a + g.n, 0), tot = (l) => l.reduce((a, g) => a + g.total, 0);
   $('lote-info').textContent = LOTE.grupos.length
-    ? `${nmov} movimientos sin categoría (${fmt(tot)}) en ${LOTE.grupos.length} grupos, de mayor a menor importe. Elige qué es cada grupo: se aplica a todos sus movimientos y la app lo recuerda para los próximos extractos.`
+    ? `Sin categoría: ${nmov(gg)} gastos (${fmt(tot(gg))}) en ${gg.length} grupos y ${nmov(gi)} ingresos (${fmt(tot(gi))}) en ${gi.length} grupos, de mayor a menor importe. Elige qué es cada grupo: se aplica a todos sus movimientos y la app lo recuerda para los próximos extractos.`
     : '🎉 No queda nada sin categoría.';
-  const cats = S.cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  $('lote-lista').innerHTML = LOTE.grupos.map((g, i) => {
+  const opts = (cats) => cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  const fila = (g, i) => {
     const nom = [...g.nombres.entries()].sort((a, b) => b[1] - a[1])[0][0];
     const soloCuenta = !g.origenes.has('tarjeta');
     return `<div class="lote-g"><div class="lote-top"><b>${esc(nom)}</b><span>${g.n} mov. · ${fmt(g.total)}</span></div>` +
-      `<select data-i="${i}"><option value="">Elegir…</option>${cats}${soloCuenta ? '<option value="@traspaso">↔ Traspaso propio (no es gasto)</option><option value="@liquidacion">💳 Cargo mensual de la tarjeta (no es gasto)</option>' : ''}<option value="@ignorar">🚫 Ignorar (no cuenta)</option></select></div>`;
-  }).join('');
+      `<select data-i="${i}"><option value="">Elegir…</option>${opts(g.ing ? catsIngreso() : S.cats)}${soloCuenta ? '<option value="@traspaso">↔ Traspaso propio (no cuenta)</option>' : ''}${soloCuenta && !g.ing ? '<option value="@liquidacion">💳 Cargo mensual de la tarjeta (no cuenta)</option>' : ''}<option value="@ignorar">🚫 Ignorar (no cuenta)</option></select></div>`;
+  };
+  $('lote-lista').innerHTML = (gg.length ? '<h3>Gastos</h3>' : '') + gg.map((g, i) => fila(g, i)).join('') +
+    (gi.length ? '<h3>Ingresos</h3>' : '') + gi.map((g, i) => fila(g, gg.length + i)).join('');
 }
 
 async function asignarGrupo(i, val) {
   const g = LOTE.grupos[i];
   if (!g || !val) return;
   const r = { ...(S.meta.reglas || {}) };
-  r[g.k] = val === '@traspaso' ? { t: 'traspaso' } : val === '@liquidacion' ? { t: 'liquidacion' } : val === '@ignorar' ? { t: 'ignorar' } : { c: val };
+  const base = { ...(r[g.k] || {}) };
+  delete base.t;
+  if (val === '@traspaso') r[g.k] = { ...base, t: 'traspaso' };
+  else if (val === '@liquidacion') r[g.k] = { ...base, t: 'liquidacion' };
+  else if (val === '@ignorar') r[g.k] = { ...base, t: 'ignorar' };
+  else r[g.k] = g.ing ? { ...base, ci: val } : { ...base, c: val };
   await setMeta('reglas', r);
   await conciliar();
   toast(`${g.n} movimiento${g.n === 1 ? '' : 's'} clasificado${g.n === 1 ? '' : 's'}`);
@@ -829,7 +874,7 @@ async function importarVarios(files) {
   const r = await conciliar();
   avisarSync();
   const rev = porRevisar().length;
-  const sinCat = gruposLote().length;
+  const sinCat = gruposLote(false).length + gruposLote(true).length;
   $('imp-previa').hidden = true;
   $('imp-info').textContent = '';
   $('imp-resultado').hidden = false;
@@ -879,6 +924,7 @@ function enlazarBancos() {
   $('imp-importar').onclick = importarExtracto;
   $('mov-cerrar').onclick = cerrarVista;
   $('mov-guardar').onclick = guardarMov;
+  $('mov-tipo').onchange = () => pintarCatsMov($('mov-tipo').value, '');
   $('mov-auto').onclick = movAutomatico;
   $('mov-ver-ticket').onclick = () => { if (MOV && MOV.ticketId) { abrirForm(MOV.ticketId); } };
 }

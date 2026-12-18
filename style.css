@@ -198,3 +198,11 @@ details label { margin-bottom: 8px; }
 .lote-g { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 6px; }
 .lote-top { display: flex; justify-content: space-between; gap: 8px; }
 .lote-top span { color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: .9rem; }
+
+.grafico .barra-i { fill: #16a34a; opacity: .45; }
+.grafico .barra-i.sel { opacity: 1; }
+.balance { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: .9rem; }
+.balance .pos { color: #15803d; }
+.balance .neg { color: var(--danger); }
+
+.pres-txt .neg, .cat-pres .neg { color: var(--danger); }

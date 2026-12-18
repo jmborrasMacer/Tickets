@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
 
@@ -36,6 +36,7 @@
 
   <section class="resumen">
     <div class="total"><span id="total-importe">0,00 €</span><small id="total-n">0 tickets</small></div>
+    <div id="balance" class="balance" hidden></div>
     <div id="pres-linea" class="pres" hidden><div id="pres-txt" class="pres-txt"></div><div class="rail"><i id="pres-barra"></i></div></div>
     <button id="pres-definir" class="enlace" hidden>Definir un presupuesto mensual</button>
   </section>
@@ -125,6 +126,7 @@
     <button id="res-label" class="mes-label" aria-label="Mes actual"></button>
     <button id="res-sig" class="icono" aria-label="Mes siguiente">›</button>
   </div>
+  <div id="res-per" class="seg"><button data-p="mes" aria-pressed="true">Mensual</button><button data-p="tri" aria-pressed="false">Trimestral</button><button data-p="sem" aria-pressed="false">Semestral</button><button data-p="anio" aria-pressed="false">Anual</button></div>
   <select id="res-tarjeta" aria-label="Filtrar por tarjeta" style="margin-bottom:12px"></select>
   <div id="resumen-contenido"></div>
 </section>

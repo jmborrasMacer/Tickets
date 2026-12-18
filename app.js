@@ -9,6 +9,7 @@ const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' 
 const S = {
   tickets: [],
   movs: [],           // movimientos bancarios importados (cuenta y tarjeta)
+  ingresos: [],       // ingresos de la cuenta (movimientos clasificados como ingreso)
   items: [],          // gasto unificado: tickets + movimientos que no tienen ticket (ver bancos.js)
   catAbierta: null,   // categoría desplegada en el gráfico de la pantalla principal
   canal: '',          // '' = todo, 'tarjeta' o 'cuenta'
@@ -104,6 +105,7 @@ async function cargarTodo() {
   const pr = S.meta.presupuesto || {};
   S.pres = { total: Number.isInteger(pr.total) && pr.total > 0 ? pr.total : null, cats: pr.cats && typeof pr.cats === 'object' ? pr.cats : {} };
   S.items = construirItems();
+  S.ingresos = construirIngresos();
 }
 
 const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
@@ -179,8 +181,9 @@ function htmlCategorias(lista, total, conPres, interactivo) {
   const max = Math.max(1, ...filas.map((f) => f[1]));
   return filas.map(([c, v]) => {
     const lim = conPres ? S.pres.cats[c] : null;
-    const est = lim ? estadoPres(v, lim) : '';
-    const pr = lim ? `<div class="cat-pres ${est === 'superado' ? 'mal' : est ? 'med' : ''}">Límite ${fmt(lim)} · ${Math.round(v / lim * 100)} %${est === 'superado' ? ' · superado' : ''}</div>` : '';
+    const vt = lim ? lista.filter((t) => (t.categoria || '') === c && t.canal === 'tarjeta').reduce((s, t) => s + t.cents, 0) : 0;   // el límite solo cuenta tarjeta
+    const est = lim ? estadoPres(vt, lim) : '';
+    const pr = lim ? `<div class="cat-pres ${est === 'superado' ? 'mal' : est ? 'med' : ''}">Límite de tarjeta ${fmt(lim)} · gastado ${fmt(vt)} (${Math.round(vt / lim * 100)} %) · ${saldoTxt(lim - vt)}</div>` : '';
     const abierta = interactivo && S.catAbierta === c;
     const det = abierta ? '<div class="cat-det">' + lista.filter((t) => (t.categoria || '') === c).sort((a, b) => b.fecha.localeCompare(a.fecha)).map(htmlTk).join('') +
       `<p class="nota-grafico">Total: <b>${fmt(v)}</b>. Toca un gasto para editarlo.</p></div>` : '';
@@ -208,6 +211,10 @@ function renderLista() {
     ? `${lista.length} gasto${lista.length === 1 ? '' : 's'}` + (!S.canal ? ` · 💳 ${fmt(suma('tarjeta'))} + 🏦 ${fmt(suma('cuenta'))}` : '')
     : `${lista.length} ticket${lista.length === 1 ? '' : 's'}`;
   renderPresLinea();
+  // ingresos, gastos y saldo del periodo (solo si hay movimientos del banco)
+  const ing = S.ingresos.filter((t) => (!S.month || t.fecha.startsWith(S.month)) && (!S.canal || t.canal === S.canal) && (!S.fCard || t.tarjeta === S.fCard)).reduce((s, t) => s + t.cents, 0);
+  $('balance').hidden = !S.movs.length || !!S.fCat;
+  $('balance').innerHTML = `<span class="pos">⬆ Ingresos <b>${fmt(ing)}</b></span><span class="neg">⬇ Gastos <b>${fmt(total)}</b></span><span class="${ing - total < 0 ? 'neg' : 'pos'}">Saldo <b>${fmt(ing - total)}</b></span>`;
 
   // gráfico de gasto por categoría
   const conPres = !!S.month && Object.keys(S.pres.cats).length > 0;
@@ -651,19 +658,20 @@ async function guardarAjustes() {
 
 /* ---------- presupuesto ---------- */
 const sumaCents = (arr) => arr.reduce((a, t) => a + t.cents, 0);
-const gastoMes = (ym, cat) => sumaCents(S.items.filter((t) => t.fecha.startsWith(ym) && (cat === undefined || t.categoria === cat)));
+// El presupuesto es solo para las tarjetas: no cuentan los gastos de la cuenta corriente.
+const gastoMes = (ym, cat) => sumaCents(S.items.filter((t) => t.canal === 'tarjeta' && t.fecha.startsWith(ym) && (cat === undefined || t.categoria === cat)));
+const saldoTxt = (rest) => `Saldo: <b class="${rest < 0 ? 'neg' : ''}">${fmt(rest)}</b>`;
 const estadoPres = (gastado, limite) => (gastado > limite ? 'superado' : gastado >= limite * 0.8 ? 'aviso-80' : '');
 
 function renderPresLinea() {
   const box = $('pres-linea');
   const total = S.pres.total;
-  $('pres-definir').hidden = !S.month || !!total || !!S.canal;
-  if (!S.month || !total || S.canal) { box.hidden = true; return; }
+  $('pres-definir').hidden = !S.month || !!total;
+  if (!S.month || !total) { box.hidden = true; return; }
   const gastado = gastoMes(S.month);
   const pct = Math.round(gastado / total * 100);
-  const rest = total - gastado;
-  $('pres-txt').innerHTML = `Presupuesto del mes: <b>${fmt(gastado)}</b> de ${fmt(total)} (${pct} %) · ` +
-    (rest >= 0 ? `quedan <b>${fmt(rest)}</b>` : `superado en <b>${fmt(-rest)}</b>`);
+  const rest = total - gastado;                       // si se pasa, sale en negativo
+  $('pres-txt').innerHTML = `Presupuesto de tarjetas del mes: <b>${fmt(gastado)}</b> de ${fmt(total)} (${pct} %) · ${saldoTxt(rest)}`;
   const b = $('pres-barra');
   b.style.width = Math.min(100, pct) + '%';
   b.className = estadoPres(gastado, total);
@@ -706,7 +714,7 @@ async function guardarPresupuesto() {
 }
 
 /* ---------- resumen y gráficos ---------- */
-const R = { mes: null, tarjeta: '' };
+const R = { mes: null, tarjeta: '', per: 'mes' };
 
 function ymSumar(ym, d) {
   let [y, m] = ym.split('-').map(Number);
@@ -752,6 +760,62 @@ function svgMeses(meses, datos, sel, limite) {
   return o + '</svg>';
 }
 
+
+/* periodos: mensual, trimestral, semestral, anual */
+const PER = { mes: { n: 1, cuantos: 12, nom: 'mes' }, tri: { n: 3, cuantos: 8, nom: 'trimestre' }, sem: { n: 6, cuantos: 6, nom: 'semestre' }, anio: { n: 12, cuantos: 5, nom: 'año' } };
+function inicioPeriodo(ym, per) { const n = PER[per].n; const [y, m] = ym.split('-').map(Number); return `${y}-${pad2(Math.floor((m - 1) / n) * n + 1)}`; }
+const finPeriodo = (ini, per) => ymSumar(ini, PER[per].n - 1);
+function etiquetaPeriodo(ini, per) {
+  const y = ini.slice(0, 4), m = Number(ini.slice(5));
+  if (per === 'mes') return mesLargo(ini);
+  if (per === 'tri') return `${Math.floor((m - 1) / 3) + 1}.º trimestre de ${y}`;
+  if (per === 'sem') return `${m === 1 ? 1 : 2}.º semestre de ${y}`;
+  return y;
+}
+function etiquetaCorta(ini, per) {
+  const m = Number(ini.slice(5));
+  return per === 'mes' ? mesCorto(ini) : per === 'tri' ? 'T' + (Math.floor((m - 1) / 3) + 1) : per === 'sem' ? 'S' + (m === 1 ? 1 : 2) : ini.slice(0, 4);
+}
+function ventanaPeriodos(selIni, per) {
+  const { n, cuantos } = PER[per];
+  const finAct = inicioPeriodo(mesActual(), per);
+  let fin = finAct;
+  const primero = ymSumar(finAct, -(cuantos - 1) * n);
+  if (selIni < primero) { const f = ymSumar(selIni, Math.floor(cuantos / 2) * n); fin = f > finAct ? finAct : f; }
+  const out = [];
+  for (let i = cuantos - 1; i >= 0; i--) out.push(ymSumar(fin, -i * n));
+  return out;
+}
+
+// Barras por periodo: gastos y, si hay, ingresos.
+function svgPeriodos(pers, sel, per, limite) {
+  const W = 360, H = 200, pl = 6, pr = 6, pt = 24, pb = 34;
+  const hayIng = pers.some((p) => p.i > 0);
+  const max = Math.max(1, ...pers.map((p) => p.g), ...pers.map((p) => p.i), limite || 0);
+  const bw = (W - pl - pr) / pers.length, base = H - pb;
+  const y = (v) => pt + (base - pt) * (1 - v / max);
+  let o = `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Ingresos y gasto por periodo">`;
+  o += `<line class="eje" x1="${pl}" x2="${W - pr}" y1="${base}" y2="${base}"/>`;
+  pers.forEach((p, i) => {
+    const x = pl + i * bw, seleccionado = p.id === sel;
+    const w = hayIng ? bw * 0.34 : bw * 0.64;
+    const barra = (v, xx, cls) => {
+      const h = v > 0 ? Math.max(2, base - y(v)) : 0;
+      let s = `<rect class="${cls}" x="${xx.toFixed(1)}" y="${(base - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3"/>`;
+      if (v > 0 && (!hayIng || pers.length <= 8)) s += `<text class="${seleccionado ? 'val' : ''}" x="${(xx + w / 2).toFixed(1)}" y="${(base - h - 4).toFixed(1)}" text-anchor="middle">${corto(v)}</text>`;
+      return s;
+    };
+    const cg = 'barra-m' + (seleccionado ? ' sel' : '') + (limite && p.gt > limite ? ' sobre' : '');
+    if (hayIng) { o += barra(p.i, x + bw * 0.14, 'barra-i' + (seleccionado ? ' sel' : '')); o += barra(p.g, x + bw * 0.52, cg); }
+    else o += barra(p.g, x + bw * 0.18, cg);
+    o += `<text class="${seleccionado ? 'val' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${H - 18}" text-anchor="middle">${esc(etiquetaCorta(p.id, per))}</text>`;
+    if (per === 'mes' && (p.id.endsWith('-01') || i === 0)) o += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${p.id.slice(0, 4)}</text>`;
+    o += `<rect data-ym="${p.id}" x="${x.toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}" fill="transparent" style="cursor:pointer"/>`;
+  });
+  if (limite) { const ly = y(limite).toFixed(1); o += `<line class="lim" x1="${pl}" x2="${W - pr}" y1="${ly}" y2="${ly}"/>`; }
+  return o + '</svg>';
+}
+
 function svgAcumulado(tk, ym, limite) {
   const [y, m] = ym.split('-').map(Number);
   const dias = new Date(y, m, 0).getDate();
@@ -785,9 +849,12 @@ function svgAcumulado(tk, ym, limite) {
 function renderResumen() {
   const act = mesActual();
   if (!R.mes) R.mes = act;
-  $('res-label').textContent = mesLargo(R.mes);
-  $('res-sig').disabled = R.mes >= act;
-  $('res-sig').style.opacity = R.mes >= act ? 0.3 : 1;
+  const per = R.per, n = PER[per].n;
+  const ini = inicioPeriodo(R.mes, per), fin = finPeriodo(ini, per);
+  $('res-label').textContent = etiquetaPeriodo(ini, per);
+  $('res-sig').disabled = fin >= act;
+  $('res-sig').style.opacity = fin >= act ? 0.3 : 1;
+  document.querySelectorAll('#res-per button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === per)));
   const nombres = [...new Set([...S.cards, ...S.items.map((t) => t.tarjeta).filter(Boolean)])];
   const sel = $('res-tarjeta');
   const grupos = S.movs.length ? '<option value="@tarjeta">Solo tarjetas</option><option value="@cuenta">Solo cuenta</option>' : '';
@@ -795,67 +862,78 @@ function renderResumen() {
   if (R.tarjeta && !nombres.includes(R.tarjeta) && !(S.movs.length && R.tarjeta.startsWith('@'))) R.tarjeta = '';
   sel.value = R.tarjeta;
 
-  const tk = S.items.filter((t) => !R.tarjeta || (R.tarjeta === '@tarjeta' ? t.canal === 'tarjeta' : R.tarjeta === '@cuenta' ? t.canal === 'cuenta' : t.tarjeta === R.tarjeta));
-  const delMes = tk.filter((t) => t.fecha.startsWith(R.mes));
+  const fil = (t) => !R.tarjeta || (R.tarjeta === '@tarjeta' ? t.canal === 'tarjeta' : R.tarjeta === '@cuenta' ? t.canal === 'cuenta' : t.tarjeta === R.tarjeta);
+  const tk = S.items.filter(fil);
+  const ingTodos = S.ingresos.filter(fil);
+  const enRango = (t, i0, i1) => { const ym = t.fecha.slice(0, 7); return ym >= i0 && ym <= i1; };
+  const delMes = tk.filter((t) => enRango(t, ini, fin));          // (se llama «delMes» pero es del periodo elegido)
+  const ingPer = ingTodos.filter((t) => enRango(t, ini, fin));
   const total = sumaCents(delMes);
-  const prev = sumaCents(tk.filter((t) => t.fecha.startsWith(ymSumar(R.mes, -1))));
-  const [yy, mm] = R.mes.split('-').map(Number);
+  const totalIng = sumaCents(ingPer);
+  const iniPrev = ymSumar(ini, -n), finPrev = ymSumar(ini, -1);
+  const prev = sumaCents(tk.filter((t) => enRango(t, iniPrev, finPrev)));
+  const hayIng = S.movs.length > 0;
+  const nom = per === 'mes' ? 'mes' : 'periodo';
   let h = '';
 
-  // 1) cifras del mes
+  // 1) cifras del periodo
   let delta = '';
   if (prev > 0) {
     const p = Math.round((total - prev) / prev * 100);
-    delta = `<small class="${p > 0 ? 'sube' : p < 0 ? 'baja' : ''}">${p > 0 ? '+' : ''}${p} % frente a ${esc(mesCorto(ymSumar(R.mes, -1)))} (${fmt(prev)})</small>`;
+    delta = `<small class="${p > 0 ? 'sube' : p < 0 ? 'baja' : ''}">${p > 0 ? '+' : ''}${p} % frente a ${esc(etiquetaPeriodo(iniPrev, per))} (${fmt(prev)})</small>`;
   }
-  const diasMes = new Date(yy, mm, 0).getDate();
-  const diasTrans = R.mes === act ? new Date().getDate() : diasMes;
-  const mayor = delMes.reduce((a, t) => (t.cents > (a ? a.cents : 0) ? t : a), null);
+  const [y0, m0] = ini.split('-').map(Number), [y1, m1] = fin.split('-').map(Number);
+  const d0 = new Date(y0, m0 - 1, 1), d1 = new Date(y1, m1, 0), hoy = new Date();
+  const diasPer = Math.max(1, Math.floor(((hoy < d1 ? hoy : d1) - d0) / 86400000) + 1);
+  const mayor = delMes.reduce((a2, t) => (t.cents > (a2 ? a2.cents : 0) ? t : a2), null);
   const kpi = (v, l) => `<div class="kpi"><span>${v}</span><small>${l}</small></div>`;
   h += `<div class="seccion"><div class="kpis">` +
-       kpi(fmt(total), 'gastado en el mes') + kpi(String(delMes.length), S.movs.length ? (delMes.length === 1 ? 'gasto' : 'gastos') : (delMes.length === 1 ? 'ticket' : 'tickets')) +
+       (hayIng ? kpi(fmt(totalIng), 'ingresos') : '') + kpi(fmt(total), `gastado en el ${nom}`) +
+       (hayIng ? kpi(fmt(totalIng - total), 'saldo (ingresos − gastos)') + kpi(totalIng > 0 ? Math.round((totalIng - total) / totalIng * 100) + ' %' : '—', 'ahorro sobre ingresos') : '') +
+       kpi(String(delMes.length), S.movs.length ? (delMes.length === 1 ? 'gasto' : 'gastos') : (delMes.length === 1 ? 'ticket' : 'tickets')) +
        kpi(delMes.length ? fmt(Math.round(total / delMes.length)) : '—', S.movs.length ? 'media por gasto' : 'media por ticket') +
-       kpi(delMes.length ? fmt(Math.round(total / diasTrans)) : '—', 'media por día') +
+       kpi(delMes.length ? fmt(Math.round(total / diasPer)) : '—', 'media por día') +
        `</div>${delta}` +
        (mayor ? `<p class="nota-grafico">Gasto más alto: <b>${fmt(mayor.cents)}</b> en ${esc(mayor.comercio)} (${mayor.fecha.slice(8)}/${mayor.fecha.slice(5, 7)}).</p>` : '') + `</div>`;
 
-  // 2) presupuesto del mes (siempre sobre todas las tarjetas)
-  const hayPres = !R.tarjeta && (S.pres.total || Object.keys(S.pres.cats).length);
+  // 2) presupuesto (mensual × nº de meses del periodo; siempre sobre todas las tarjetas)
+  const hayPres = (!R.tarjeta || R.tarjeta === '@tarjeta') && (S.pres.total || Object.keys(S.pres.cats).length);   // solo tarjetas
   if (hayPres && S.pres.total) {
-    const g = gastoMes(R.mes), lim = S.pres.total, pct = Math.round(g / lim * 100), rest = lim - g;
+    const g = sumaCents(S.items.filter((t) => t.canal === 'tarjeta' && enRango(t, ini, fin))), lim = S.pres.total * n, pct = Math.round(g / lim * 100), rest = lim - g;
     let extra = '';
-    if (R.mes === act) {
-      const dia = new Date().getDate(), dias = new Date(yy, mm, 0).getDate();
+    if (per === 'mes' && ini === act) {
+      const dia = new Date().getDate(), dias = new Date(y0, m0, 0).getDate();
       if (dia >= 3 && g > 0) {
         const proy = Math.round(g / dia * dias);
         extra = `<p class="nota-grafico">A este ritmo cerrarás el mes en <b>${fmt(proy)}</b>${proy > lim ? ' (por encima del presupuesto)' : ''}.</p>`;
       }
     }
-    h += `<div class="seccion"><h2>Presupuesto del mes</h2><div class="pres-txt"><b>${fmt(g)}</b> de ${fmt(lim)} (${pct} %) · ` +
-         (rest >= 0 ? `quedan <b>${fmt(rest)}</b>` : `superado en <b>${fmt(-rest)}</b>`) +
+    h += `<div class="seccion"><h2>Presupuesto de tarjetas del ${nom}</h2><div class="pres-txt"><b>${fmt(g)}</b> de ${fmt(lim)} (${pct} %) · ` + saldoTxt(rest) +
          `</div><div class="rail"><i class="${estadoPres(g, lim)}" style="width:${Math.min(100, pct)}%"></i></div>${extra}</div>`;
   }
 
-  // 2b) evolución dentro del mes, comparada con el anterior
-  if (delMes.length) {
-    h += `<div class="seccion"><h2>Evolución en el mes</h2>${svgAcumulado(tk, R.mes, !R.tarjeta ? S.pres.total : null)}` +
-         `<p class="nota-grafico">Gasto acumulado día a día. Línea verde: ${esc(mesLargo(R.mes))}; gris discontinua: ${esc(mesLargo(ymSumar(R.mes, -1)))}${hayPres && S.pres.total ? '; roja discontinua: presupuesto' : ''}.</p></div>`;
+  // 2b) evolución dentro del mes, comparada con el anterior (solo en vista mensual)
+  if (per === 'mes' && delMes.length) {
+    h += `<div class="seccion"><h2>Evolución en el mes</h2>${svgAcumulado(hayPres && S.pres.total ? tk.filter((t) => t.canal === 'tarjeta') : tk, ini, hayPres ? S.pres.total : null)}` +
+         `<p class="nota-grafico">Gasto acumulado día a día${hayPres && S.pres.total ? ' (solo tarjetas, como el presupuesto)' : ''}. Línea verde: ${esc(mesLargo(ini))}; gris discontinua: ${esc(mesLargo(ymSumar(ini, -1)))}${hayPres && S.pres.total ? '; roja discontinua: presupuesto' : ''}.</p></div>`;
   }
 
-  // 3) gráfico de los últimos 12 meses
-  const meses = ventana12(R.mes);
-  const datos = meses.map((ym) => sumaCents(tk.filter((t) => t.fecha.startsWith(ym))));
-  h += `<div class="seccion"><h2>Gasto por mes</h2>${svgMeses(meses, datos, R.mes, !R.tarjeta ? S.pres.total : null)}` +
-       `<p class="nota-grafico">Toca una barra para ver ese mes. Importes en €.${hayPres && S.pres.total ? ` Línea discontinua: presupuesto de ${fmt(S.pres.total)}; en rojo, los meses que lo superan.` : ''}</p></div>`;
+  // 3) ingresos y gasto por periodo
+  const ids = ventanaPeriodos(ini, per);
+  const pers = ids.map((id) => ({ id, gt: sumaCents(tk.filter((t) => t.canal === 'tarjeta' && enRango(t, id, finPeriodo(id, per)))), g: sumaCents(tk.filter((t) => enRango(t, id, finPeriodo(id, per)))), i: sumaCents(ingTodos.filter((t) => enRango(t, id, finPeriodo(id, per)))) }));
+  const limGraf = hayPres && S.pres.total ? S.pres.total * n : null;
+  h += `<div class="seccion"><h2>${hayIng ? 'Ingresos y gasto' : 'Gasto'} por ${PER[per].nom}</h2>${svgPeriodos(pers, ini, per, limGraf)}` +
+       `<p class="nota-grafico">Toca una barra para ver ese ${PER[per].nom}. Importes en €.${hayIng ? ' Verde: ingresos; color de la app: gastos.' : ''}${limGraf ? ` Línea discontinua: presupuesto de tarjetas (${fmt(limGraf)}); en rojo, los periodos en que el gasto de tarjeta lo supera.` : ''}</p></div>`;
 
-  // 4) gasto por categoría
-  h += `<div class="seccion"><h2>Gasto por categoría</h2>${htmlCategorias(delMes, total, hayPres)}</div>`;
+  // 4) ingresos y gasto por categoría
+  if (ingPer.length) h += `<div class="seccion"><h2>Ingresos por categoría</h2>${htmlCategorias(ingPer.map((t) => ({ ...t, categoria: t.categoria || 'Sin categoría' })), totalIng, false)}</div>`;
+  h += `<div class="seccion"><h2>Gasto por categoría</h2>${htmlCategorias(delMes, total, hayPres && per === 'mes')}</div>`;
 
   // 5) comercios donde más se gasta
   if (delMes.length) {
     const pc = new Map();
     delMes.forEach((t) => { const k = norm(t.comercio); const x = pc.get(k) || { n: t.comercio, v: 0, c: 0 }; x.v += t.cents; x.c++; pc.set(k, x); });
-    const top = [...pc.values()].sort((a, b) => b.v - a.v).slice(0, 5);
+    const top = [...pc.values()].sort((a2, b2) => b2.v - a2.v).slice(0, 5);
     const mx = Math.max(1, top[0].v);
     h += `<div class="seccion"><h2>Dónde más se gasta</h2>` + top.map((x) =>
       `<div class="cat-fila"><div class="cat-top"><span>${esc(x.n)}</span><span>${fmt(x.v)} · ${x.c} gasto${x.c === 1 ? '' : 's'}</span></div><div class="rail"><i style="width:${Math.max(3, Math.round(x.v / mx * 100))}%"></i></div></div>`).join('') + `</div>`;
@@ -866,7 +944,7 @@ function renderResumen() {
     const pt = new Map();
     delMes.forEach((t) => pt.set(t.tarjeta || 'Sin tarjeta', (pt.get(t.tarjeta || 'Sin tarjeta') || 0) + t.cents));
     if (pt.size > 1) {
-      const fl = [...pt.entries()].sort((a, b) => b[1] - a[1]);
+      const fl = [...pt.entries()].sort((a2, b2) => b2[1] - a2[1]);
       const mx = Math.max(1, fl[0][1]);
       h += `<div class="seccion"><h2>Por tarjeta</h2>` + fl.map(([c, v]) =>
         `<div class="cat-fila"><div class="cat-top"><span>${esc(c)}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div><div class="rail"><i style="width:${Math.max(3, Math.round(v / mx * 100))}%"></i></div></div>`).join('') + `</div>`;
@@ -881,7 +959,7 @@ function renderResumen() {
     const dn = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
     h += `<div class="seccion"><h2>Por día de la semana</h2><div class="semana">` + sem.map((v, i) =>
       `<div class="sem-col${v === mx && v > 0 ? ' max' : ''}"><div class="cuerpo"><i style="height:${v ? Math.max(4, Math.round(v / mx * 100)) : 0}%"></i></div><b>${v ? corto(v) : ''}</b><span>${dn[i]}</span></div>`).join('') +
-      `</div><p class="nota-grafico">Suma de lo gastado cada día de la semana en el mes. En naranja, el día con más gasto.</p></div>`;
+      `</div><p class="nota-grafico">Suma de lo gastado cada día de la semana en el ${nom}. En naranja, el día con más gasto.</p></div>`;
   }
   $('resumen-contenido').innerHTML = h;
 }
@@ -948,8 +1026,9 @@ function enlazar() {
   enlazarBancos();
   $('btn-resumen').onclick = () => { R.mes = S.month || mesActual(); abrirVista('resumen', 'vista-resumen'); renderResumen(); };
   $('resumen-cerrar').onclick = cerrarVista;
-  $('res-ant').onclick = () => { R.mes = ymSumar(R.mes, -1); renderResumen(); };
-  $('res-sig').onclick = () => { if (R.mes < mesActual()) { R.mes = ymSumar(R.mes, 1); renderResumen(); } };
+  $('res-ant').onclick = () => { R.mes = ymSumar(inicioPeriodo(R.mes, R.per), -PER[R.per].n); renderResumen(); };
+  $('res-sig').onclick = () => { const ini = inicioPeriodo(R.mes, R.per); if (finPeriodo(ini, R.per) < mesActual()) { R.mes = ymSumar(ini, PER[R.per].n); renderResumen(); } };
+  $('res-per').onclick = (e) => { const b = e.target.closest('button'); if (b) { R.per = b.dataset.p; renderResumen(); } };
   $('res-label').onclick = () => { R.mes = mesActual(); renderResumen(); };
   $('res-tarjeta').onchange = (e) => { R.tarjeta = e.target.value; renderResumen(); };
   $('resumen-contenido').onclick = (e) => { const r = e.target.closest('[data-ym]'); if (r) { R.mes = r.dataset.ym; renderResumen(); } };
