@@ -209,3 +209,6 @@ details label { margin-bottom: 8px; }
 
 .acc-movs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 10px; }
 .acc-movs button { min-height: 44px; }
+
+.balance .inv { color: #7c3aed; }
+.acc-movs { grid-template-columns: 1fr 1fr; }

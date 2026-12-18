@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 </head>
 <body>
 
@@ -34,6 +34,8 @@
     <button data-canal="" aria-pressed="true">Todo</button><button data-canal="tarjeta" aria-pressed="false">Tarjeta</button><button data-canal="cuenta" aria-pressed="false">Cuenta</button>
   </div>
 
+  <select id="f-entidad" aria-label="Filtrar por entidad" hidden style="margin-bottom:10px"></select>
+
   <section class="resumen">
     <div class="total"><span id="total-importe">0,00 €</span><small id="total-n">0 tickets</small></div>
     <div id="balance" class="balance" hidden></div>
@@ -45,6 +47,7 @@
   <section id="home-grafico" class="seccion" hidden>
     <h2>Gasto por categoría</h2>
     <div id="desglose"></div>
+    <div id="ent-bloque" hidden><h2>Gasto por entidad</h2><div id="desglose-ent"></div></div>
   </section>
 
   <h2 id="lista-titulo" class="lista-titulo" hidden>Tickets</h2>
@@ -217,7 +220,7 @@
   <div id="movs-tabs" class="seg">
     <button data-tab="todos" aria-pressed="true">Todos</button><button data-tab="cuenta" aria-pressed="false">Cuenta</button><button data-tab="tarjeta" aria-pressed="false">Tarjeta</button><button data-tab="revisar" aria-pressed="false">Por revisar</button>
   </div>
-  <div class="acc-movs"><button id="movs-lote" class="primario">🗂️ Clasificar por grupos</button><button id="movs-reclas" class="btn sec">🔁 Reclasificar todo</button></div>
+  <div class="acc-movs"><button id="movs-lote" class="primario">🗂️ Clasificar por grupos</button><button id="movs-reclas" class="btn sec">🔁 Reclasificar todo</button><button id="movs-entidad" class="btn sec">🏷️ Cambiar entidad…</button></div>
   <p id="movs-resumen" class="nota"></p>
   <div id="movs-lista" class="lista"></div>
 </section>
@@ -235,7 +238,7 @@
   <div class="bloque">
     <p class="nota">Sube el extracto en Excel, CSV o PDF tal como lo descargas del banco. Si subes el mismo periodo dos veces, no se duplica nada.</p>
     <div id="imp-tipo" class="seg"><button data-t="cuenta" aria-pressed="true">🏦 Cuenta corriente</button><button data-t="tarjeta" aria-pressed="false">💳 Tarjeta</button></div>
-    <label>Nombre<select id="imp-nombre"></select></label>
+    <label>Entidad (banco, cuenta o tarjeta)<select id="imp-nombre"></select></label>
     <input id="imp-nuevo" type="text" hidden>
     <label class="archivo primario">Elegir archivo o varios a la vez (.xlsx, .xls, .csv, .pdf)<input id="imp-archivo" type="file" multiple accept=".xlsx,.xls,.csv,.txt,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
     <p id="imp-info" class="nota"></p>
@@ -262,6 +265,7 @@
     <div id="mov-datos"></div>
     <p id="mov-ticket" class="aviso" hidden></p>
     <button id="mov-ver-ticket" class="enlace" hidden>Ver el ticket</button>
+    <label>Entidad<select id="mov-cuenta"></select></label>
     <label>Tipo de movimiento<select id="mov-tipo"></select></label>
     <p id="mov-tipo-ayuda" class="nota"></p>
     <label>Categoría<select id="mov-cat"></select></label>

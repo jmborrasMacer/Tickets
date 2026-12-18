@@ -9,6 +9,7 @@ const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' 
 const S = {
   tickets: [],
   movs: [],           // movimientos bancarios importados (cuenta y tarjeta)
+  inversiones: [],    // movimientos clasificados como inversión (dinero invertido, no es gasto)
   ingresos: [],       // ingresos de la cuenta (movimientos clasificados como ingreso)
   items: [],          // gasto unificado: tickets + movimientos que no tienen ticket (ver bancos.js)
   catAbierta: null,   // categoría desplegada en el gráfico de la pantalla principal
@@ -106,6 +107,7 @@ async function cargarTodo() {
   S.pres = { total: Number.isInteger(pr.total) && pr.total > 0 ? pr.total : null, cats: pr.cats && typeof pr.cats === 'object' ? pr.cats : {} };
   S.items = construirItems();
   S.ingresos = construirIngresos();
+  S.inversiones = construirInversiones();
 }
 
 const SYNC_META = ['categorias', 'tarjetas', 'presupuesto', 'cuentas', 'reglas'];
@@ -152,13 +154,13 @@ window.addEventListener('popstate', () => {
 });
 
 /* ---------- listado ---------- */
-function filtrados() {
+function filtrados(sinEntidad) {
   const q = norm(S.q);
   return S.items.filter((t) =>
     (!S.month || t.fecha.startsWith(S.month)) &&
     (!S.canal || t.canal === S.canal) &&
     (!S.fCat || t.categoria === S.fCat) &&
-    (!S.fCard || t.tarjeta === S.fCard) &&
+    (sinEntidad || !S.fCard || t.tarjeta === S.fCard) &&
     (!q || norm(t.comercio).includes(q) || norm(t.nota).includes(q))
   ).sort((a, b) => (b.fecha.localeCompare(a.fecha)) || ((b.creado || '').localeCompare(a.creado || '')));
 }
@@ -213,9 +215,23 @@ function renderLista() {
   renderPresLinea();
   // ingresos, gastos y saldo del periodo (solo si hay movimientos del banco)
   const ing = S.ingresos.filter((t) => (!S.month || t.fecha.startsWith(S.month)) && (!S.canal || t.canal === S.canal) && (!S.fCard || t.tarjeta === S.fCard)).reduce((s, t) => s + t.cents, 0);
+  const inv = S.inversiones.filter((t) => (!S.month || t.fecha.startsWith(S.month)) && (!S.canal || t.canal === S.canal) && (!S.fCard || t.tarjeta === S.fCard)).reduce((s, t) => s + t.cents, 0);
   $('balance').hidden = !S.movs.length || !!S.fCat;
-  $('balance').innerHTML = `<span class="pos">⬆ Ingresos <b>${fmt(ing)}</b></span><span class="neg">⬇ Gastos <b>${fmt(total)}</b></span><span class="${ing - total < 0 ? 'neg' : 'pos'}">Saldo <b>${fmt(ing - total)}</b></span>`;
+  $('balance').innerHTML = `<span class="pos">⬆ Ingresos <b>${fmt(ing)}</b></span><span class="neg">⬇ Gastos <b>${fmt(total)}</b></span><span class="${ing - total < 0 ? 'neg' : 'pos'}">Saldo <b>${fmt(ing - total)}</b></span>${inv ? `<span class="inv">📈 Invertido <b>${fmt(inv)}</b></span>` : ''}`;
 
+  // filtro y desglose por entidad (banco, cuenta o tarjeta)
+  const ents = [...new Set([...S.items, ...S.ingresos, ...S.inversiones].map((t) => t.tarjeta).filter(Boolean))].sort();
+  if (S.fCard && !ents.includes(S.fCard)) S.fCard = '';
+  $('f-entidad').hidden = ents.length < 2;
+  $('f-entidad').innerHTML = '<option value="">Todas las entidades</option>' + ents.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  $('f-entidad').value = S.fCard;
+  const porEnt = new Map();
+  filtrados(true).forEach((t) => porEnt.set(t.tarjeta || 'Sin entidad', (porEnt.get(t.tarjeta || 'Sin entidad') || 0) + t.cents));
+  $('ent-bloque').hidden = porEnt.size < 2;
+  if (porEnt.size >= 2) {
+    const fl = [...porEnt.entries()].sort((x, y2) => y2[1] - x[1]), mx = Math.max(1, fl[0][1]), tt = fl.reduce((q2, e) => q2 + e[1], 0);
+    $('desglose-ent').innerHTML = fl.map(([c, v]) => `<div class="cat-fila cat-click" data-ent="${esc(c)}" role="button"><div class="cat-top"><span>${S.fCard === c ? '✔ ' : ''}${esc(c)}</span><span>${fmt(v)}${tt ? ' · ' + Math.round(v / tt * 100) + ' %' : ''}</span></div><div class="rail"><i style="width:${Math.max(3, Math.round(v / mx * 100))}%"></i></div></div>`).join('') + '<p class="nota-grafico">Toca una entidad para ver solo sus gastos; vuelve a tocarla para quitar el filtro.</p>';
+  }
   const sinCat = S.movs.length ? gruposLote(false).length + gruposLote(true).length : 0;
   $('home-lote').hidden = !sinCat;
   $('home-lote').textContent = `🗂️ Clasificar ${sinCat} grupo${sinCat === 1 ? '' : 's'} sin categoría`;
@@ -869,11 +885,13 @@ function renderResumen() {
   const fil = (t) => !R.tarjeta || (R.tarjeta === '@tarjeta' ? t.canal === 'tarjeta' : R.tarjeta === '@cuenta' ? t.canal === 'cuenta' : t.tarjeta === R.tarjeta);
   const tk = S.items.filter(fil);
   const ingTodos = S.ingresos.filter(fil);
+  const invTodos = S.inversiones.filter(fil);
   const enRango = (t, i0, i1) => { const ym = t.fecha.slice(0, 7); return ym >= i0 && ym <= i1; };
   const delMes = tk.filter((t) => enRango(t, ini, fin));          // (se llama «delMes» pero es del periodo elegido)
   const ingPer = ingTodos.filter((t) => enRango(t, ini, fin));
   const total = sumaCents(delMes);
   const totalIng = sumaCents(ingPer);
+  const totalInv = sumaCents(invTodos.filter((t) => enRango(t, ini, fin)));
   const iniPrev = ymSumar(ini, -n), finPrev = ymSumar(ini, -1);
   const prev = sumaCents(tk.filter((t) => enRango(t, iniPrev, finPrev)));
   const hayIng = S.movs.length > 0;
@@ -893,7 +911,7 @@ function renderResumen() {
   const kpi = (v, l) => `<div class="kpi"><span>${v}</span><small>${l}</small></div>`;
   h += `<div class="seccion"><div class="kpis">` +
        (hayIng ? kpi(fmt(totalIng), 'ingresos') : '') + kpi(fmt(total), `gastado en el ${nom}`) +
-       (hayIng ? kpi(fmt(totalIng - total), 'saldo (ingresos − gastos)') + kpi(totalIng > 0 ? Math.round((totalIng - total) / totalIng * 100) + ' %' : '—', 'ahorro sobre ingresos') : '') +
+       (totalInv ? kpi(fmt(totalInv), 'invertido (no es gasto)') : '') + (hayIng ? kpi(fmt(totalIng - total), 'saldo (ingresos − gastos)') + kpi(totalIng > 0 ? Math.round((totalIng - total) / totalIng * 100) + ' %' : '—', 'ahorro sobre ingresos') : '') +
        kpi(String(delMes.length), S.movs.length ? (delMes.length === 1 ? 'gasto' : 'gastos') : (delMes.length === 1 ? 'ticket' : 'tickets')) +
        kpi(delMes.length ? fmt(Math.round(total / delMes.length)) : '—', S.movs.length ? 'media por gasto' : 'media por ticket') +
        kpi(delMes.length ? fmt(Math.round(total / diasPer)) : '—', 'media por día') +
@@ -946,11 +964,11 @@ function renderResumen() {
   // 6) reparto por tarjeta (si hay más de una con gasto)
   if (!R.tarjeta) {
     const pt = new Map();
-    delMes.forEach((t) => pt.set(t.tarjeta || 'Sin tarjeta', (pt.get(t.tarjeta || 'Sin tarjeta') || 0) + t.cents));
+    delMes.forEach((t) => pt.set(t.tarjeta || 'Sin entidad', (pt.get(t.tarjeta || 'Sin entidad') || 0) + t.cents));
     if (pt.size > 1) {
       const fl = [...pt.entries()].sort((a2, b2) => b2[1] - a2[1]);
       const mx = Math.max(1, fl[0][1]);
-      h += `<div class="seccion"><h2>Por tarjeta</h2>` + fl.map(([c, v]) =>
+      h += `<div class="seccion"><h2>Por entidad</h2>` + fl.map(([c, v]) =>
         `<div class="cat-fila"><div class="cat-top"><span>${esc(c)}</span><span>${fmt(v)}${total ? ' · ' + Math.round(v / total * 100) + ' %' : ''}</span></div><div class="rail"><i style="width:${Math.max(3, Math.round(v / mx * 100))}%"></i></div></div>`).join('') + `</div>`;
     }
   }
@@ -972,6 +990,8 @@ function renderResumen() {
 function enlazar() {
   $('fab').onclick = () => abrirForm(null);
   $('lista').onclick = (e) => { const b = e.target.closest('.tk'); if (!b) return; if (b.dataset.tipo === 'mov') abrirMov(b.dataset.id); else abrirForm(b.dataset.id); };
+  $('f-entidad').onchange = (e) => { S.fCard = e.target.value; renderLista(); };
+  $('desglose-ent').onclick = (e) => { const f = e.target.closest('[data-ent]'); if (!f) return; S.fCard = S.fCard === f.dataset.ent ? '' : f.dataset.ent; renderLista(); };
   $('desglose').onclick = (e) => {
     const tk = e.target.closest('.tk');
     if (tk) { if (tk.dataset.tipo === 'mov') abrirMov(tk.dataset.id); else abrirForm(tk.dataset.id); return; }
